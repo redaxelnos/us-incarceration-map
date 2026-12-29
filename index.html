@@ -3,16 +3,10 @@
 <head>
     
     <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
-    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
-    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
-    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    <link rel="icon" href="data:," />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js" integrity="sha384-okbbMvvx/qfQkmiQKfd5VifbKZ/W8p1qIsWvE1ROPUfHWsDcC8/BnHohF7vPg2T6" crossorigin="anonymous"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css" integrity="sha384-o/2yZuJZWGJ4s/adjxVW71R+EO/LyCwdQfP5UWSgX/w87iiTXuvDZaejd3TsN7mf" crossorigin="anonymous"/>
     
             <meta name="viewport" content="width=device-width,
                 initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -57,8 +51,16 @@
 <style>
 body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
 #narrative-panel { width: 450px; min-width: 450px; height: 100vh; overflow-y: auto; background: #2d3436; border-right: 3px solid #0984e3; padding: 30px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
-#map-container { flex-grow: 1; height: 100vh; position: relative; }
+#map-container { flex-grow: 1; height: 100vh; position: relative; pointer-events: none; z-index: 950; }
 .folium-map { width: 100% !important; height: 100% !important; position: absolute !important; }
+.leaflet-container { background: #1a2026; }
+.leaflet-control-attribution { max-width: calc(100vw - 470px); }
+.dark-basemap-tiles { filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(80%); }
+#basemap-status-banner { position: absolute; top: 16px; left: 16px; max-width: 440px; pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: rgba(30, 39, 46, 0.94); color: #dfe6e9; border: 1px solid #ffc107; border-left: 4px solid #ffc107; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); font-size: 13px; line-height: 1.4; }
+#basemap-status-banner[hidden] { display: none; }
+#basemap-retry-btn { flex-shrink: 0; background: #0984e3; color: #ffffff; border: none; border-radius: 4px; padding: 6px 12px; font-size: 12px; font-weight: bold; cursor: pointer; }
+#basemap-retry-btn:hover { background: #2e9bf0; }
+#basemap-retry-btn:focus-visible { outline: 2px solid #55efc4; outline-offset: 2px; }
 h1 { color: #ffffff; font-size: 24px; text-transform: uppercase; margin-top: 0; margin-bottom: 10px; line-height: 1.2; }
 .subtitle { color: #0984e3; font-weight: bold; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 25px; display: block; }
 p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
@@ -157,7 +159,11 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
 </div>
 <div id="map-container">
+    <div id="basemap-status-banner" role="status" aria-live="polite" hidden>
+        <span>Basemap tiles are currently unavailable. Facility markers and popups remain interactive.</span>
+        <button id="basemap-retry-btn" type="button">Retry basemap</button>
     </div>
+</div>
     
             <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
         
@@ -184,22 +190,122 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
         
     
             var tile_layer_1922c3ba57c5c3e79f742e638eb51d57 = L.tileLayer(
-                "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
                 {
   "minZoom": 0,
   "maxZoom": 18,
   "maxNativeZoom": 18,
   "noWrap": false,
-  "attribution": "\u0026copy; CARTO \u0026copy; OpenStreetMap",
-  "subdomains": "abc",
+  "attribution": "Tiles \u0026copy; Esri \u2014 Esri, HERE, Garmin, USGS, \u0026copy; OpenStreetMap contributors",
+  "className": "dark-basemap-tiles",
   "detectRetina": false,
   "tms": false,
   "opacity": 1,
 }
 
             );
-        
-    
+
+            var fallback_tile_layer = L.tileLayer(
+                "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                {
+  "minZoom": 0,
+  "maxZoom": 18,
+  "maxNativeZoom": 19,
+  "noWrap": false,
+  "attribution": "\u0026copy; \u003ca href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener noreferrer\"\u003eOpenStreetMap\u003c/a\u003e contributors",
+  "className": "dark-basemap-tiles",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+
+            (function setupBasemapFailover(map, primaryLayer, secondaryLayer) {
+                var TILE_ERROR_THRESHOLD = 3;
+                var hasFailedOver = false;
+                var primaryErrors = 0;
+                var secondaryErrors = 0;
+                var statusBanner = document.getElementById("basemap-status-banner");
+                var retryButton = document.getElementById("basemap-retry-btn");
+
+                function showStatusBanner() {
+                    if (statusBanner) {
+                        statusBanner.hidden = false;
+                    }
+                }
+
+                function hideStatusBanner() {
+                    if (statusBanner) {
+                        statusBanner.hidden = true;
+                    }
+                }
+
+                primaryLayer.on("tileload", function () {
+                    primaryErrors = 0;
+                    if (map.hasLayer(primaryLayer)) {
+                        hideStatusBanner();
+                    }
+                });
+
+                primaryLayer.on("tileerror", function () {
+                    if (!map.hasLayer(primaryLayer)) {
+                        return;
+                    }
+                    primaryErrors += 1;
+                    if (primaryErrors >= TILE_ERROR_THRESHOLD) {
+                        if (!hasFailedOver) {
+                            hasFailedOver = true;
+                            secondaryErrors = 0;
+                            map.removeLayer(primaryLayer);
+                            secondaryLayer.addTo(map);
+                        } else {
+                            showStatusBanner();
+                        }
+                    }
+                });
+
+                secondaryLayer.on("tileload", function () {
+                    secondaryErrors = 0;
+                    if (map.hasLayer(secondaryLayer)) {
+                        hideStatusBanner();
+                    }
+                });
+
+                secondaryLayer.on("tileerror", function () {
+                    if (!map.hasLayer(secondaryLayer)) {
+                        return;
+                    }
+                    secondaryErrors += 1;
+                    if (secondaryErrors >= TILE_ERROR_THRESHOLD) {
+                        showStatusBanner();
+                    }
+                });
+
+                map.on("baselayerchange", function () {
+                    primaryErrors = 0;
+                    secondaryErrors = 0;
+                    hideStatusBanner();
+                });
+
+                if (retryButton) {
+                    retryButton.addEventListener("click", function () {
+                        hideStatusBanner();
+                        hasFailedOver = false;
+                        primaryErrors = 0;
+                        secondaryErrors = 0;
+                        if (map.hasLayer(secondaryLayer)) {
+                            map.removeLayer(secondaryLayer);
+                        }
+                        if (!map.hasLayer(primaryLayer)) {
+                            primaryLayer.addTo(map);
+                        } else {
+                            primaryLayer.redraw();
+                        }
+                    });
+                }
+            })(map_b896511cc08d7f5d17d710c1e76cb661, tile_layer_1922c3ba57c5c3e79f742e638eb51d57, fallback_tile_layer);
+
             tile_layer_1922c3ba57c5c3e79f742e638eb51d57.addTo(map_b896511cc08d7f5d17d710c1e76cb661);
         
     
@@ -11677,7 +11783,8 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     
             var layer_control_67330fe98479ae9599721b7bc2378e73_layers = {
                 base_layers : {
-                    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
+                    "Dark Street Map (Esri)" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
+                    "Dark Street Map (OpenStreetMap)" : fallback_tile_layer,
                 },
                 overlays :  {
                     "\ud83d\udea8 High Stress / PREA Concern" : feature_group_b36348c4620d3236707968383e58151f,
