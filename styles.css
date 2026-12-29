@@ -665,7 +665,7 @@ body {
 }
 
 .search-field input {
-  width: 200px;
+  width: 225px;
   padding: 7px 10px 7px 32px;
   background: var(--surface-lowest);
   border: 1px solid var(--control-border);
@@ -673,6 +673,105 @@ body {
   color: var(--on-surface);
   font-family: var(--font-sans);
   font-size: 0.8125rem;
+}
+
+.autocomplete-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 320px;
+  max-width: min(420px, 85vw);
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: rgba(23, 31, 51, 0.98);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xl);
+  z-index: 1050;
+}
+
+.autocomplete-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.autocomplete-item:hover,
+.autocomplete-item.is-active {
+  background: var(--surface-high);
+}
+
+.autocomplete-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.autocomplete-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.autocomplete-meta {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+.autocomplete-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.autocomplete-dot.is-high {
+  background: var(--tertiary-container);
+  box-shadow: 0 0 0 1.5px var(--amber-ring);
+}
+
+.autocomplete-dot.is-standard {
+  background: var(--primary-container);
+  box-shadow: 0 0 0 1.5px rgba(218, 226, 253, 0.75);
+}
+
+.toggle-filters-chevron {
+  transition: transform 0.2s ease;
+}
+
+.filter-bar.is-collapsed .toggle-filters-chevron {
+  transform: rotate(180deg);
+}
+
+.filter-bar.is-collapsed .filter-controls-group,
+.filter-bar.is-collapsed .filter-empty-state {
+  display: none;
+}
+
+.filter-empty-state {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 193, 7, 0.08);
+  border: 1px solid rgba(255, 193, 7, 0.35);
+  color: var(--on-surface);
+  font-size: 12px;
 }
 
 .search-field input::placeholder {
@@ -755,8 +854,13 @@ body {
   padding: 7px 10px;
 }
 
-.secondary-btn:hover {
+.secondary-btn:hover:not(:disabled) {
   background: var(--surface-bright);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .icon-btn {
@@ -853,6 +957,49 @@ body {
   font-size: 0.8125rem;
   font-weight: 500;
   box-shadow: var(--shadow-lg);
+}
+
+/* Scoped Dark Tile Filter for Fallback Basemap */
+.dark-basemap-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(80%);
+}
+
+/* Basemap Degraded-Mode Banner */
+.basemap-status-banner {
+  position: absolute;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1150;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  background: rgba(23, 31, 51, 0.96);
+  backdrop-filter: blur(10px);
+  color: var(--on-surface);
+  border: 1px solid #ffc107;
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  box-shadow: var(--shadow-lg);
+}
+
+.basemap-status-banner[hidden] {
+  display: none;
+}
+
+.basemap-retry-btn {
+  flex-shrink: 0;
+  border-color: #ffc107;
+  color: #ffc107;
+}
+
+.basemap-retry-btn:hover {
+  background: rgba(255, 193, 7, 0.14);
 }
 
 /* Leaflet Dark Theme Overrides */
@@ -1709,6 +1856,15 @@ body {
 @media (max-width: 768px) {
   .mobile-only {
     display: inline-flex !important;
+  }
+
+  .desktop-only {
+    display: none !important;
+  }
+
+  .autocomplete-list {
+    min-width: 100%;
+    max-width: 100%;
   }
 
   .narrative-panel {
