@@ -32,6 +32,12 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <nav class="skip-links" aria-label="Skip links">
+    <a class="skip-link" id="skip-to-directory" href="#facility-directory">Skip to Facility Directory</a>
+    <a class="skip-link" id="skip-to-map-controls" href="#map-pan-toolbar">Skip to Map Controls</a>
+    <a class="skip-link" id="skip-to-layer-controls" href="#map-container">Skip to Layer Controls</a>
+  </nav>
+
   <div id="app-shell">
     <!-- Mobile Drawer Backdrop -->
     <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
@@ -87,6 +93,17 @@
               </svg>
               <span>Methodology</span>
             </a>
+            <a class="nav-link" href="#facility-directory" data-section="directory">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+              <span>Facility Directory</span>
+            </a>
             <a class="nav-link" href="#coefficients" data-section="coefficients">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" y1="20" x2="18" y2="10"></line>
@@ -121,6 +138,35 @@
                 <p>Loading provenance and vintage records…</p>
               </div>
             </details>
+          </section>
+
+          <!-- Synced Keyboard Facility Directory -->
+          <section id="facility-directory" class="directory-card" aria-label="Facility Directory">
+            <div class="directory-header">
+              <h2 class="directory-title">Facility Directory</h2>
+              <p id="directory-status" class="directory-status tabular-nums" aria-live="polite">
+                Loading facilities…
+              </p>
+            </div>
+            <div class="directory-controls">
+              <label for="facility-search" class="sr-only">Search facilities by name, state, or jurisdiction</label>
+              <input
+                id="facility-search"
+                class="directory-search"
+                type="search"
+                placeholder="Filter directory by name, state, or jurisdiction..."
+                autocomplete="off"
+              />
+              <label for="risk-filter" class="sr-only">Filter directory by risk group</label>
+              <select id="risk-filter" class="directory-select" aria-label="Filter directory by risk group">
+                <option value="all">All Risk Groups</option>
+                <option value="high_stress">High Stress / PREA Concern</option>
+                <option value="standard">Standard Facility</option>
+              </select>
+            </div>
+            <div id="facility-directory-list" class="directory-list" role="list">
+              <!-- Populated dynamically from data/facilities.json -->
+            </div>
           </section>
 
           <!-- Published Model Coefficients Diverging Bar Chart -->
@@ -430,6 +476,20 @@
         </div>
       </section>
 
+      <!-- Bottom-Left Compact Map Legend -->
+      <aside id="map-legend" class="map-legend" aria-label="Map legend">
+        <div class="legend-item">
+          <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
+          <span id="legend-high-label">High Stress (Dashed Ring)</span>
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
+          <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
+        </div>
+        <div class="legend-item legend-size">
+          <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
+          <span class="legend-ring legend-ring-lg" aria-hidden="true"></span>
+          <span>Circle size = Population</span>
           <div class="facility-drawer-actions">
             <button type="button" id="toolbar-copy-link-btn" class="drawer-btn" title="Copy shareable link to current view">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -473,6 +533,8 @@
           </div>
         </div>
 
+      <!-- Screen Reader Live Region for Map Actions -->
+      <div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
         <div id="facility-drawer-body" class="facility-drawer-body">
           <!-- Side-by-Side Comparison Tray -->
           <div id="compare-tray" class="compare-tray" aria-label="Side-by-side facility comparison">
