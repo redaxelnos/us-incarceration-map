@@ -80,6 +80,376 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
 .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; margin-bottom: 10px; }
 .data-card { background: #2d3436; padding: 8px; border-radius: 5px; border: 1px solid #636e72; }
 .source-tag { font-size: 10px; color: #55efc4; display: block; margin-top: 2px; }
+
+/* Floating Map Search & Multi-Facet Filter Bar */
+#map-container { pointer-events: none; z-index: 1001; }
+#facility-filter-bar {
+    pointer-events: auto;
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    width: 530px;
+    max-width: calc(100% - 250px);
+    min-width: 320px;
+    background: rgba(27, 32, 37, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(99, 110, 114, 0.55);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    color: #dfe6e9;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    overflow: hidden;
+    transition: box-shadow 0.2s ease;
+}
+#facility-filter-bar * { box-sizing: border-box; }
+.ffb-top-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(99, 110, 114, 0.35);
+}
+#facility-filter-bar.is-collapsed .ffb-top-row {
+    border-bottom: none;
+}
+.ffb-search-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #14191f;
+    border: 1px solid rgba(9, 132, 227, 0.55);
+    border-radius: 7px;
+    padding: 6px 10px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ffb-search-wrap:focus-within {
+    border-color: #4d8eff;
+    box-shadow: 0 0 0 2px rgba(9, 132, 227, 0.25);
+}
+.ffb-search-icon {
+    color: #74b9ff;
+    font-size: 13px;
+    flex-shrink: 0;
+}
+#facility-search-input {
+    width: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #ffffff;
+    font-size: 13px;
+    line-height: 1.35;
+    padding: 0;
+    margin: 0;
+}
+#facility-search-input::placeholder {
+    color: #8c9aa6;
+}
+.ffb-clear-btn {
+    background: transparent;
+    border: none;
+    color: #9aa5b1;
+    cursor: pointer;
+    padding: 2px 4px;
+    line-height: 1;
+    font-size: 13px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+}
+.ffb-clear-btn.is-visible { display: inline-flex; }
+.ffb-clear-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+.ffb-compact-count {
+    display: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: #b2bec3;
+    background: #252a30;
+    border: 1px solid rgba(99, 110, 114, 0.45);
+    border-radius: 6px;
+    padding: 5px 8px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+#facility-filter-bar.is-collapsed .ffb-compact-count {
+    display: inline-block;
+}
+.ffb-collapse-btn {
+    background: #252a30;
+    border: 1px solid rgba(99, 110, 114, 0.45);
+    color: #b2bec3;
+    border-radius: 7px;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.ffb-collapse-btn:hover {
+    background: #30363d;
+    color: #ffffff;
+}
+.ffb-autocomplete {
+    display: none;
+    background: #171c21;
+    border-bottom: 1px solid rgba(99, 110, 114, 0.35);
+    padding: 6px 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    flex-direction: column;
+    gap: 3px;
+}
+.ffb-autocomplete.is-open { display: flex; }
+.ffb-suggestion-item {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    color: #dfe6e9;
+    font-size: 12px;
+    line-height: 1.3;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+.ffb-suggestion-item:hover,
+.ffb-suggestion-item.is-active {
+    background: rgba(9, 132, 227, 0.18);
+    border-color: rgba(77, 142, 255, 0.45);
+}
+.ffb-suggestion-main {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ffb-suggestion-name {
+    font-weight: 600;
+    color: #ffffff;
+}
+.ffb-suggestion-meta {
+    color: #9aa5b1;
+    font-weight: 400;
+}
+.ffb-suggestion-locate {
+    color: #74b9ff;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+#facility-filter-bar.is-collapsed #filter-panel-body {
+    display: none;
+}
+.ffb-controls {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.ffb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.ffb-select-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #252a30;
+    border: 1px solid rgba(99, 110, 114, 0.45);
+    border-radius: 6px;
+    padding: 3px 8px;
+}
+.ffb-select-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #9aa5b1;
+    white-space: nowrap;
+}
+.ffb-select {
+    background: #252a30;
+    color: #dfe6e9;
+    border: none;
+    outline: none;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 2px 2px;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+.ffb-select option {
+    background: #1e272e;
+    color: #dfe6e9;
+}
+.ffb-select-pill {
+    background: #252a30;
+    color: #dfe6e9;
+    border: 1px solid rgba(99, 110, 114, 0.45);
+    border-radius: 6px;
+    padding: 4px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    outline: none;
+    font-variant-numeric: tabular-nums;
+}
+.ffb-select-pill:focus {
+    border-color: #4d8eff;
+}
+.ffb-select-pill.is-active {
+    border-color: rgba(77, 142, 255, 0.7);
+    color: #ffffff;
+}
+.ffb-select-pill.is-prea-active {
+    border-color: rgba(255, 118, 117, 0.7);
+    color: #ffb3b0;
+}
+.ffb-segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: #14191f;
+    border: 1px solid rgba(99, 110, 114, 0.35);
+    border-radius: 6px;
+    padding: 2px;
+}
+.ffb-seg-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #9aa5b1;
+    padding: 0 6px;
+    white-space: nowrap;
+}
+.ffb-seg-btn {
+    background: transparent;
+    border: none;
+    color: #9aa5b1;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1.3;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.ffb-seg-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+}
+.ffb-seg-btn.is-active {
+    background: #0984e3;
+    color: #ffffff;
+}
+.ffb-thresholds {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.ffb-empty-state {
+    display: none;
+    margin: 0 12px 10px;
+    padding: 10px 12px;
+    background: rgba(255, 118, 117, 0.1);
+    border: 1px solid rgba(255, 118, 117, 0.35);
+    border-radius: 7px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: #ffd6d6;
+}
+.ffb-empty-state.is-visible { display: flex; }
+.ffb-empty-reset-btn {
+    background: #0984e3;
+    border: none;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ffb-empty-reset-btn:hover { background: #1e90ff; }
+.ffb-footer {
+    padding: 8px 12px;
+    background: #171c21;
+    border-top: 1px solid rgba(99, 110, 114, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.ffb-live-count {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #b2bec3;
+    font-variant-numeric: tabular-nums;
+}
+.ffb-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.ffb-action-btn {
+    background: transparent;
+    border: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 0;
+    line-height: 1.2;
+}
+.ffb-action-btn.is-primary {
+    color: #74b9ff;
+}
+.ffb-action-btn.is-primary:hover:not(:disabled) {
+    color: #adc6ff;
+    text-decoration: underline;
+}
+.ffb-action-btn.is-secondary {
+    color: #9aa5b1;
+}
+.ffb-action-btn.is-secondary:hover {
+    color: #ffffff;
+    text-decoration: underline;
+}
+.ffb-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* Dark theme polish for existing Leaflet layer control */
+.leaflet-control-layers {
+    background: rgba(27, 32, 37, 0.94) !important;
+    color: #dfe6e9 !important;
+    border: 1px solid rgba(99, 110, 114, 0.55) !important;
+    border-radius: 10px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+    padding: 8px 12px !important;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    font-size: 12px;
+}
+.leaflet-control-layers-separator {
+    border-top: 1px solid rgba(99, 110, 114, 0.35) !important;
+}
+.leaflet-control-layers label {
+    color: #dfe6e9;
+    margin-bottom: 3px;
+}
 </style>
     
 <div id="narrative-panel">
@@ -157,7 +527,89 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
 </div>
 <div id="map-container">
+    <div id="facility-filter-bar" role="region" aria-label="Facility search and filters">
+        <div class="ffb-top-row">
+            <div class="ffb-search-wrap">
+                <i class="fa-solid fa-magnifying-glass ffb-search-icon" aria-hidden="true"></i>
+                <input id="facility-search-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search 498 facilities by name or state..." aria-label="Search facilities by name or state" aria-autocomplete="list" aria-controls="facility-autocomplete" />
+                <button id="facility-search-clear" class="ffb-clear-btn" type="button" aria-label="Clear search" title="Clear search">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </div>
+            <span id="filter-count-compact" class="ffb-compact-count" aria-live="polite">498 / 498</span>
+            <button id="toggle-filters-btn" class="ffb-collapse-btn" type="button" aria-expanded="true" aria-controls="filter-panel-body" aria-label="Collapse filter panel" title="Collapse filter panel">
+                <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div id="facility-autocomplete" class="ffb-autocomplete" role="listbox" aria-label="Matching facilities"></div>
+
+        <div id="filter-panel-body">
+            <div class="ffb-controls">
+                <div class="ffb-row">
+                    <label class="ffb-select-group" for="filter-state">
+                        <span class="ffb-select-label">State:</span>
+                        <select id="filter-state" class="ffb-select" aria-label="Filter by state">
+                            <option value="">All States</option>
+                        </select>
+                    </label>
+                    <div id="filter-jurisdiction" class="ffb-segmented" role="group" aria-label="Filter by jurisdiction">
+                        <span class="ffb-seg-label">Jurisdiction:</span>
+                        <button type="button" class="ffb-seg-btn is-active" data-value="ALL" aria-pressed="true">All</button>
+                        <button type="button" class="ffb-seg-btn" data-value="STATE" aria-pressed="false">State</button>
+                        <button type="button" class="ffb-seg-btn" data-value="COUNTY" aria-pressed="false">County</button>
+                        <button type="button" class="ffb-seg-btn" data-value="FEDERAL" aria-pressed="false">Federal</button>
+                    </div>
+                </div>
+                <div class="ffb-row">
+                    <div id="filter-psych" class="ffb-segmented" role="group" aria-label="Filter by psychiatric unit">
+                        <span class="ffb-seg-label">Psych Unit:</span>
+                        <button type="button" class="ffb-seg-btn is-active" data-value="ALL" aria-pressed="true">All</button>
+                        <button type="button" class="ffb-seg-btn" data-value="Yes" aria-pressed="false">Yes</button>
+                        <button type="button" class="ffb-seg-btn" data-value="No" aria-pressed="false">No</button>
+                    </div>
+                    <div class="ffb-thresholds">
+                        <select id="filter-occupancy" class="ffb-select-pill" aria-label="Minimum occupancy threshold">
+                            <option value="">Occupancy: Any</option>
+                            <option value="75">Occupancy &gt;= 75%</option>
+                            <option value="90">Occupancy &gt;= 90%</option>
+                            <option value="100">Occupancy &gt;= 100%</option>
+                            <option value="125">Occupancy &gt;= 125%</option>
+                            <option value="150">Occupancy &gt;= 150%</option>
+                        </select>
+                        <select id="filter-programs" class="ffb-select-pill" aria-label="Active work and rehab programs">
+                            <option value="">Programs: Any</option>
+                            <option value="0">Programs: 0</option>
+                            <option value="1">Programs: 1</option>
+                            <option value="2">Programs: 2</option>
+                            <option value="3">Programs: 3</option>
+                            <option value="4">Programs: 4</option>
+                        </select>
+                        <select id="filter-prea" class="ffb-select-pill" aria-label="Minimum PREA incident count">
+                            <option value="">PREA: Any</option>
+                            <option value="12">PREA &gt;= 12</option>
+                            <option value="24">PREA &gt;= 24</option>
+                            <option value="36">PREA &gt;= 36</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div id="filter-empty-state" class="ffb-empty-state" role="status" aria-live="polite">
+                <span>No facilities match the current filters.</span>
+                <button id="empty-reset-btn" class="ffb-empty-reset-btn" type="button">Reset filters</button>
+            </div>
+
+            <div id="filter-footer" class="ffb-footer">
+                <span id="filter-live-count" class="ffb-live-count" aria-live="polite">Showing 498 of 498 facilities</span>
+                <div class="ffb-footer-actions">
+                    <button id="fit-results-btn" class="ffb-action-btn is-primary" type="button">Fit to results</button>
+                    <button id="reset-filters-btn" class="ffb-action-btn is-secondary" type="button">Reset filters</button>
+                </div>
+            </div>
+        </div>
     </div>
+</div>
     
             <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
         
@@ -11695,5 +12147,485 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
             ).addTo(map_b896511cc08d7f5d17d710c1e76cb661);
 
         
+(function () {
+    var map = map_b896511cc08d7f5d17d710c1e76cb661;
+    var highStressGroup = feature_group_b36348c4620d3236707968383e58151f;
+    var standardGroup = feature_group_2e6e021a1b339e0c80d970f7c7d7e555;
+
+    var barEl = document.getElementById('facility-filter-bar');
+    if (!barEl || !map) return;
+
+    // Prevent clicks and scroll wheel inside the floating bar from affecting the Leaflet map
+    L.DomEvent.disableClickPropagation(barEl);
+    L.DomEvent.disableScrollPropagation(barEl);
+
+    var searchInput = document.getElementById('facility-search-input');
+    var clearSearchBtn = document.getElementById('facility-search-clear');
+    var toggleBtn = document.getElementById('toggle-filters-btn');
+    var autocompleteEl = document.getElementById('facility-autocomplete');
+    var stateSelect = document.getElementById('filter-state');
+    var jurisdictionGroup = document.getElementById('filter-jurisdiction');
+    var psychGroup = document.getElementById('filter-psych');
+    var occupancySelect = document.getElementById('filter-occupancy');
+    var programsSelect = document.getElementById('filter-programs');
+    var preaSelect = document.getElementById('filter-prea');
+    var emptyStateEl = document.getElementById('filter-empty-state');
+    var emptyResetBtn = document.getElementById('empty-reset-btn');
+    var liveCountEl = document.getElementById('filter-live-count');
+    var compactCountEl = document.getElementById('filter-count-compact');
+    var fitResultsBtn = document.getElementById('fit-results-btn');
+    var resetFiltersBtn = document.getElementById('reset-filters-btn');
+
+    function toTitleCase(str) {
+        return str.toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    }
+
+    function parseFacilityPopup(marker, featureGroup, layerKey) {
+        var popup = marker.getPopup && marker.getPopup();
+        if (!popup) return null;
+        var content = popup.getContent();
+        if (!content) return null;
+
+        var container;
+        if (typeof content === 'string') {
+            container = document.createElement('div');
+            container.innerHTML = content;
+        } else {
+            container = content;
+        }
+
+        var h3 = container.querySelector('h3');
+        var name = h3 ? h3.textContent.trim() : '';
+        var headerSub = container.querySelector('.drawer-header div');
+        var subParts = headerSub ? headerSub.textContent.split('|').map(function (s) { return s.trim(); }) : [];
+        var jurisdiction = subParts[0] ? subParts[0].toUpperCase() : '';
+        var state = subParts[1] ? subParts[1].toUpperCase() : '';
+
+        var text = (container.textContent || '').replace(/\s+/g, ' ').trim();
+        var mPop = text.match(/Population:\s*([\d,]+)/i);
+        var mOcc = text.match(/Occupancy:\s*([\d.]+)%/i);
+        var mStaff = text.match(/Staff per 100:\s*([\d.]+)\s*Guards/i);
+        var mPsych = text.match(/Psych Unit:\s*(Yes|No)/i);
+        var mProg = text.match(/Work & Rehab Programs Active:\s*(\d+)/i);
+        var mMax = text.match(/Max Custody:\s*([\d.]+)%/i);
+        var mPrea = text.match(/PREA Incidents:\s*(\d+)/i);
+
+        return {
+            marker: marker,
+            featureGroup: featureGroup,
+            layerKey: layerKey,
+            latLng: marker.getLatLng(),
+            name: name,
+            nameLower: name.toLowerCase(),
+            jurisdiction: jurisdiction,
+            jurisdictionLabel: toTitleCase(jurisdiction),
+            state: state,
+            stateLower: state.toLowerCase(),
+            stateLabel: toTitleCase(state),
+            population: mPop ? parseInt(mPop[1].replace(/,/g, ''), 10) : 0,
+            occupancy: mOcc ? parseFloat(mOcc[1]) : 0,
+            staffRatio: mStaff ? parseFloat(mStaff[1]) : 0,
+            psychUnit: mPsych ? mPsych[1] : '',
+            programs: mProg ? parseInt(mProg[1], 10) : 0,
+            maxCustody: mMax ? parseFloat(mMax[1]) : 0,
+            preaIncidents: mPrea ? parseInt(mPrea[1], 10) : 0
+        };
+    }
+
+    var facilityIndex = [];
+    var statesSet = {};
+
+    function indexGroup(group, layerKey) {
+        group.eachLayer(function (layer) {
+            if (layer instanceof L.CircleMarker) {
+                var record = parseFacilityPopup(layer, group, layerKey);
+                if (record) {
+                    facilityIndex.push(record);
+                    if (record.state) statesSet[record.state] = true;
+                }
+            }
+        });
+    }
+
+    indexGroup(highStressGroup, 'high_stress');
+    indexGroup(standardGroup, 'standard');
+
+    var totalFacilities = facilityIndex.length;
+
+    // Populate state dropdown sorted alphabetically
+    var sortedStates = Object.keys(statesSet).sort();
+    sortedStates.forEach(function (st) {
+        var opt = document.createElement('option');
+        opt.value = st;
+        opt.textContent = toTitleCase(st);
+        stateSelect.appendChild(opt);
+    });
+
+    var filterState = {
+        query: '',
+        state: '',
+        jurisdiction: 'ALL',
+        psychUnit: 'ALL',
+        minOccupancy: null,
+        programs: null,
+        minPrea: null
+    };
+
+    var currentMatches = facilityIndex.slice();
+    var currentSuggestions = [];
+    var activeSuggestionIdx = -1;
+
+    function matchesFilters(item) {
+        if (filterState.query) {
+            if (item.nameLower.indexOf(filterState.query) === -1 && item.stateLower.indexOf(filterState.query) === -1) {
+                return false;
+            }
+        }
+        if (filterState.state && item.state !== filterState.state) {
+            return false;
+        }
+        if (filterState.jurisdiction !== 'ALL' && item.jurisdiction !== filterState.jurisdiction) {
+            return false;
+        }
+        if (filterState.psychUnit !== 'ALL' && item.psychUnit !== filterState.psychUnit) {
+            return false;
+        }
+        if (filterState.minOccupancy !== null && item.occupancy < filterState.minOccupancy) {
+            return false;
+        }
+        if (filterState.programs !== null && item.programs !== filterState.programs) {
+            return false;
+        }
+        if (filterState.minPrea !== null && item.preaIncidents < filterState.minPrea) {
+            return false;
+        }
+        return true;
+    }
+
+    function applyFilters() {
+        var matched = [];
+        for (var i = 0; i < facilityIndex.length; i++) {
+            var item = facilityIndex[i];
+            var ok = matchesFilters(item);
+            if (ok) {
+                matched.push(item);
+                if (!item.featureGroup.hasLayer(item.marker)) {
+                    item.featureGroup.addLayer(item.marker);
+                }
+            } else {
+                if (item.featureGroup.hasLayer(item.marker)) {
+                    item.featureGroup.removeLayer(item.marker);
+                }
+            }
+        }
+        currentMatches = matched;
+        var count = matched.length;
+        liveCountEl.textContent = 'Showing ' + count + ' of ' + totalFacilities + ' facilities';
+        compactCountEl.textContent = count + ' / ' + totalFacilities;
+        emptyStateEl.classList.toggle('is-visible', count === 0);
+        fitResultsBtn.disabled = count === 0;
+    }
+
+    function closeAutocomplete() {
+        autocompleteEl.classList.remove('is-open');
+        autocompleteEl.innerHTML = '';
+        currentSuggestions = [];
+        activeSuggestionIdx = -1;
+    }
+
+    function getAdjustedCenter(latLng, zoom) {
+        var pt = map.project(latLng, zoom);
+        var narrativeEl = document.getElementById('narrative-panel');
+        var panelWidth = narrativeEl ? narrativeEl.getBoundingClientRect().width : 0;
+        var barHeight = barEl ? barEl.getBoundingClientRect().height : 0;
+        var offsetX = -(panelWidth / 2);
+        var offsetY = -(barHeight * 0.5 + 90);
+        return map.unproject(L.point(pt.x + offsetX, pt.y + offsetY), zoom);
+    }
+
+    function selectFacility(item) {
+        searchInput.value = item.name;
+        filterState.query = item.nameLower;
+        clearSearchBtn.classList.add('is-visible');
+        closeAutocomplete();
+        applyFilters();
+
+        // Ensure the marker's overlay group is visible on the map so its popup can open
+        if (!map.hasLayer(item.featureGroup)) {
+            map.addLayer(item.featureGroup);
+        }
+        if (!item.featureGroup.hasLayer(item.marker)) {
+            item.featureGroup.addLayer(item.marker);
+        }
+
+        var targetZoom = Math.max(map.getZoom(), 9);
+        var targetCenter = getAdjustedCenter(item.latLng, targetZoom);
+        var alreadyAtTarget = map.getCenter().distanceTo(targetCenter) < 50 && map.getZoom() === targetZoom;
+        if (alreadyAtTarget) {
+            item.marker.openPopup();
+        } else {
+            map.once('moveend', function () {
+                item.marker.openPopup();
+            });
+            map.flyTo(targetCenter, targetZoom, { duration: 0.6 });
+        }
+    }
+
+    function renderAutocomplete() {
+        var q = filterState.query;
+        if (!q) {
+            closeAutocomplete();
+            return;
+        }
+
+        var prefixName = [];
+        var subName = [];
+        var stateMatch = [];
+        for (var i = 0; i < currentMatches.length; i++) {
+            var item = currentMatches[i];
+            if (item.nameLower.indexOf(q) === 0) {
+                prefixName.push(item);
+            } else if (item.nameLower.indexOf(q) !== -1) {
+                subName.push(item);
+            } else if (item.stateLower.indexOf(q) !== -1) {
+                stateMatch.push(item);
+            }
+        }
+        currentSuggestions = prefixName.concat(subName, stateMatch).slice(0, 8);
+        activeSuggestionIdx = currentSuggestions.length > 0 ? 0 : -1;
+
+        autocompleteEl.innerHTML = '';
+        if (currentSuggestions.length === 0) {
+            autocompleteEl.classList.remove('is-open');
+            return;
+        }
+
+        currentSuggestions.forEach(function (item, idx) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ffb-suggestion-item' + (idx === activeSuggestionIdx ? ' is-active' : '');
+            btn.setAttribute('role', 'option');
+            btn.setAttribute('aria-selected', idx === activeSuggestionIdx ? 'true' : 'false');
+
+            var mainSpan = document.createElement('span');
+            mainSpan.className = 'ffb-suggestion-main';
+
+            var nameSpan = document.createElement('span');
+            nameSpan.className = 'ffb-suggestion-name';
+            nameSpan.textContent = item.name;
+
+            var metaSpan = document.createElement('span');
+            metaSpan.className = 'ffb-suggestion-meta';
+            metaSpan.textContent = ' \u2014 ' + item.jurisdictionLabel + ', ' + item.stateLabel;
+
+            mainSpan.appendChild(nameSpan);
+            mainSpan.appendChild(metaSpan);
+
+            var icon = document.createElement('i');
+            icon.className = 'fa-solid fa-crosshairs ffb-suggestion-locate';
+            icon.setAttribute('aria-hidden', 'true');
+
+            btn.appendChild(mainSpan);
+            btn.appendChild(icon);
+
+            btn.addEventListener('click', function () {
+                selectFacility(item);
+            });
+            autocompleteEl.appendChild(btn);
+        });
+
+        autocompleteEl.classList.add('is-open');
+    }
+
+    function updateSuggestionHighlight() {
+        var items = autocompleteEl.querySelectorAll('.ffb-suggestion-item');
+        items.forEach(function (el, idx) {
+            var active = idx === activeSuggestionIdx;
+            el.classList.toggle('is-active', active);
+            el.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+    }
+
+    // Search input handlers
+    searchInput.addEventListener('input', function () {
+        var raw = searchInput.value.trim();
+        filterState.query = raw.toLowerCase();
+        clearSearchBtn.classList.toggle('is-visible', raw.length > 0);
+        applyFilters();
+        renderAutocomplete();
+    });
+
+    searchInput.addEventListener('focus', function () {
+        if (filterState.query) {
+            renderAutocomplete();
+        }
+    });
+
+    searchInput.addEventListener('keydown', function (e) {
+        if (!autocompleteEl.classList.contains('is-open') || currentSuggestions.length === 0) {
+            if (e.key === 'Escape') closeAutocomplete();
+            return;
+        }
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            activeSuggestionIdx = (activeSuggestionIdx + 1) % currentSuggestions.length;
+            updateSuggestionHighlight();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            activeSuggestionIdx = (activeSuggestionIdx - 1 + currentSuggestions.length) % currentSuggestions.length;
+            updateSuggestionHighlight();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            var chosen = currentSuggestions[activeSuggestionIdx >= 0 ? activeSuggestionIdx : 0];
+            if (chosen) selectFacility(chosen);
+        } else if (e.key === 'Escape') {
+            closeAutocomplete();
+        }
+    });
+
+    clearSearchBtn.addEventListener('click', function () {
+        searchInput.value = '';
+        filterState.query = '';
+        clearSearchBtn.classList.remove('is-visible');
+        closeAutocomplete();
+        applyFilters();
+        searchInput.focus();
+    });
+
+    // Close autocomplete when clicking outside the filter bar
+    document.addEventListener('click', function (e) {
+        if (!barEl.contains(e.target)) {
+            closeAutocomplete();
+        }
+    });
+
+    // Collapse / Expand toggle
+    toggleBtn.addEventListener('click', function () {
+        var collapsed = barEl.classList.toggle('is-collapsed');
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        toggleBtn.setAttribute('aria-label', collapsed ? 'Expand filter panel' : 'Collapse filter panel');
+        toggleBtn.setAttribute('title', collapsed ? 'Expand filter panel' : 'Collapse filter panel');
+        var icon = toggleBtn.querySelector('i');
+        if (icon) {
+            icon.className = collapsed ? 'fa-solid fa-chevron-down' : 'fa-solid fa-chevron-up';
+        }
+    });
+
+    // State dropdown
+    stateSelect.addEventListener('change', function () {
+        filterState.state = stateSelect.value;
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    // Segmented button helper
+    function bindSegmented(container, onSelect) {
+        var buttons = container.querySelectorAll('.ffb-seg-btn');
+        buttons.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                buttons.forEach(function (b) {
+                    var active = b === btn;
+                    b.classList.toggle('is-active', active);
+                    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                });
+                onSelect(btn.getAttribute('data-value'));
+            });
+        });
+    }
+
+    bindSegmented(jurisdictionGroup, function (val) {
+        filterState.jurisdiction = val;
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    bindSegmented(psychGroup, function (val) {
+        filterState.psychUnit = val;
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    // Threshold dropdowns
+    occupancySelect.addEventListener('change', function () {
+        filterState.minOccupancy = occupancySelect.value ? parseFloat(occupancySelect.value) : null;
+        occupancySelect.classList.toggle('is-active', filterState.minOccupancy !== null);
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    programsSelect.addEventListener('change', function () {
+        filterState.programs = programsSelect.value !== '' ? parseInt(programsSelect.value, 10) : null;
+        programsSelect.classList.toggle('is-active', filterState.programs !== null);
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    preaSelect.addEventListener('change', function () {
+        filterState.minPrea = preaSelect.value ? parseInt(preaSelect.value, 10) : null;
+        preaSelect.classList.toggle('is-prea-active', filterState.minPrea !== null);
+        applyFilters();
+        if (filterState.query) renderAutocomplete();
+    });
+
+    // Fit to results
+    fitResultsBtn.addEventListener('click', function () {
+        if (currentMatches.length === 0) return;
+        var visibleMatches = currentMatches.filter(function (item) {
+            return map.hasLayer(item.featureGroup);
+        });
+        var targets = visibleMatches.length > 0 ? visibleMatches : currentMatches;
+        if (targets.length === 1) {
+            map.flyTo(targets[0].latLng, 9, { duration: 0.6 });
+            return;
+        }
+        var bounds = L.latLngBounds(targets.map(function (item) { return item.latLng; }));
+        map.fitBounds(bounds, {
+            paddingTopLeft: [490, 210],
+            paddingBottomRight: [40, 40],
+            maxZoom: 10
+        });
+    });
+
+    // Reset all filters
+    function resetAllFilters() {
+        searchInput.value = '';
+        clearSearchBtn.classList.remove('is-visible');
+        stateSelect.value = '';
+        occupancySelect.value = '';
+        occupancySelect.classList.remove('is-active');
+        programsSelect.value = '';
+        programsSelect.classList.remove('is-active');
+        preaSelect.value = '';
+        preaSelect.classList.remove('is-prea-active');
+
+        jurisdictionGroup.querySelectorAll('.ffb-seg-btn').forEach(function (b) {
+            var active = b.getAttribute('data-value') === 'ALL';
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        psychGroup.querySelectorAll('.ffb-seg-btn').forEach(function (b) {
+            var active = b.getAttribute('data-value') === 'ALL';
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+
+        filterState.query = '';
+        filterState.state = '';
+        filterState.jurisdiction = 'ALL';
+        filterState.psychUnit = 'ALL';
+        filterState.minOccupancy = null;
+        filterState.programs = null;
+        filterState.minPrea = null;
+
+        closeAutocomplete();
+        applyFilters();
+    }
+
+    resetFiltersBtn.addEventListener('click', resetAllFilters);
+    emptyResetBtn.addEventListener('click', resetAllFilters);
+
+    // Initial render
+    applyFilters();
+})();
 </script>
 </html>
