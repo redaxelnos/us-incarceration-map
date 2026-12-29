@@ -1,0 +1,98 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Validate and stage static site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate facility dataset and manifest
+        run: python3 scripts/validate_data.py
+
+      - name: Verify map integrity
+        run: python3 verify_map.py
+
+      - name: Stage static web assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp index.html styles.css app.js _site/
+          cp -R data _site/data
+          touch _site/.nojekyll
+
+      - name: Verify staged site
+        run: python3 verify_map.py _site
+
+      - name: Generate SHA-256 checksum manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd _site
+            find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+          ) > sha256sums.txt
+          {
+            echo "## Staged Site SHA-256 Checksums"
+            echo ""
+            echo '```text'
+            cat sha256sums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload checksum manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-checksums
+          path: sha256sums.txt
+          retention-days: 30
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: _site/**
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
