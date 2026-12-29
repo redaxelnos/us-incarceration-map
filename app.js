@@ -183,6 +183,121 @@
       .join("");
   }
 
+  function setupBasemapFailover(
+    map,
+    { primaryGroup, primaryTileLayers, fallbackLayer, lightLayer }
+  ) {
+    const TILE_ERROR_THRESHOLD = 3;
+    let hasFailedOver = false;
+    let primaryErrors = 0;
+    let fallbackErrors = 0;
+    let lightErrors = 0;
+
+    const statusBanner = document.getElementById("basemap-status-banner");
+    const retryButton = document.getElementById("basemap-retry-btn");
+
+    function showStatusBanner() {
+      if (statusBanner) {
+        statusBanner.hidden = false;
+      }
+    }
+
+    function hideStatusBanner() {
+      if (statusBanner) {
+        statusBanner.hidden = true;
+      }
+    }
+
+    function switchToFallback(activeLayer) {
+      if (!hasFailedOver) {
+        hasFailedOver = true;
+        fallbackErrors = 0;
+        map.removeLayer(activeLayer);
+        fallbackLayer.addTo(map);
+      } else {
+        showStatusBanner();
+      }
+    }
+
+    for (const layer of primaryTileLayers) {
+      layer.on("tileload", () => {
+        primaryErrors = 0;
+        if (map.hasLayer(primaryGroup)) {
+          hideStatusBanner();
+        }
+      });
+
+      layer.on("tileerror", () => {
+        if (!map.hasLayer(primaryGroup)) return;
+        primaryErrors += 1;
+        if (primaryErrors >= TILE_ERROR_THRESHOLD) {
+          switchToFallback(primaryGroup);
+        }
+      });
+    }
+
+    lightLayer.on("tileload", () => {
+      lightErrors = 0;
+      if (map.hasLayer(lightLayer)) {
+        hideStatusBanner();
+      }
+    });
+
+    lightLayer.on("tileerror", () => {
+      if (!map.hasLayer(lightLayer)) return;
+      lightErrors += 1;
+      if (lightErrors >= TILE_ERROR_THRESHOLD) {
+        switchToFallback(lightLayer);
+      }
+    });
+
+    fallbackLayer.on("tileload", () => {
+      fallbackErrors = 0;
+      if (map.hasLayer(fallbackLayer)) {
+        hideStatusBanner();
+      }
+    });
+
+    fallbackLayer.on("tileerror", () => {
+      if (!map.hasLayer(fallbackLayer)) return;
+      fallbackErrors += 1;
+      if (fallbackErrors >= TILE_ERROR_THRESHOLD) {
+        showStatusBanner();
+      }
+    });
+
+    map.on("baselayerchange", () => {
+      primaryErrors = 0;
+      fallbackErrors = 0;
+      lightErrors = 0;
+      hideStatusBanner();
+    });
+
+    if (retryButton) {
+      retryButton.addEventListener("click", () => {
+        hideStatusBanner();
+        hasFailedOver = false;
+        primaryErrors = 0;
+        fallbackErrors = 0;
+        lightErrors = 0;
+
+        if (map.hasLayer(fallbackLayer)) {
+          map.removeLayer(fallbackLayer);
+        }
+        if (map.hasLayer(lightLayer)) {
+          map.removeLayer(lightLayer);
+        }
+        if (!map.hasLayer(primaryGroup)) {
+          primaryGroup.addTo(map);
+        } else {
+          for (const layer of primaryTileLayers) {
+            layer.redraw();
+          }
+        }
+      });
+    }
+  }
+
   function initMap() {
     const map = L.map("map-container", {
       center: DEFAULT_MAP_CENTER,
@@ -225,22 +340,32 @@
     });
     new ResetViewControl().addTo(map);
 
-    const darkBasemap = L.layerGroup([
-      L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
-          maxZoom: 16,
-        }
-      ),
-      L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "",
-          maxZoom: 16,
-        }
-      ),
-    ]);
+    const darkBaseTiles = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+        maxZoom: 16,
+      }
+    );
+    const darkRefTiles = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "",
+        maxZoom: 16,
+      }
+    );
+    const darkBasemap = L.layerGroup([darkBaseTiles, darkRefTiles]);
+
+    const osmDarkBasemap = L.tileLayer(
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+        className: "dark-basemap-tiles",
+        maxZoom: 18,
+        maxNativeZoom: 19,
+      }
+    );
 
     const lightBasemap = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -252,12 +377,20 @@
 
     darkBasemap.addTo(map);
 
+    setupBasemapFailover(map, {
+      primaryGroup: darkBasemap,
+      primaryTileLayers: [darkBaseTiles, darkRefTiles],
+      fallbackLayer: osmDarkBasemap,
+      lightLayer: lightBasemap,
+    });
+
     const standardLayer = L.featureGroup().addTo(map);
     const highStressLayer = L.featureGroup().addTo(map);
 
     const baseLayers = {
-      "Dark Gray Basemap": darkBasemap,
-      "Light Gray Basemap": lightBasemap,
+      "Dark Gray (Esri)": darkBasemap,
+      "Dark Street (OSM)": osmDarkBasemap,
+      "Light Gray (Esri)": lightBasemap,
     };
 
     const overlays = {

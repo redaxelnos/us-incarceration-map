@@ -949,6 +949,49 @@ body {
   box-shadow: var(--shadow-lg);
 }
 
+/* Scoped Dark Tile Filter for Fallback Basemap */
+.dark-basemap-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(80%);
+}
+
+/* Basemap Degraded-Mode Banner */
+.basemap-status-banner {
+  position: absolute;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1150;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  background: rgba(23, 31, 51, 0.96);
+  backdrop-filter: blur(10px);
+  color: var(--on-surface);
+  border: 1px solid #ffc107;
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  box-shadow: var(--shadow-lg);
+}
+
+.basemap-status-banner[hidden] {
+  display: none;
+}
+
+.basemap-retry-btn {
+  flex-shrink: 0;
+  border-color: #ffc107;
+  color: #ffc107;
+}
+
+.basemap-retry-btn:hover {
+  background: rgba(255, 193, 7, 0.14);
+}
+
 /* Leaflet Dark Theme Overrides */
 .leaflet-control-zoom {
   border: 1px solid var(--control-border) !important;
