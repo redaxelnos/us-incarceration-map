@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     
     <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <title>US Incarceration Map — Beyond Overcrowding &amp; Facility Directory</title>
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
@@ -14,8 +15,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
     
-            <meta name="viewport" content="width=device-width,
-                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <style>
                 #map_b896511cc08d7f5d17d710c1e76cb661 {
                     position: relative;
@@ -80,9 +80,330 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
 .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; margin-bottom: 10px; }
 .data-card { background: #2d3436; padding: 8px; border-radius: 5px; border: 1px solid #636e72; }
 .source-tag { font-size: 10px; color: #55efc4; display: block; margin-top: 2px; }
+
+/* Accessibility: Screen reader only & skip links */
+.sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+.skip-links {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 10000;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    background: #0b1218;
+    color: #ffd32a;
+    border: 2px solid #ffd32a;
+    padding: 10px 14px;
+    min-height: 36px;
+    font-size: 13px;
+    font-weight: 700;
+    text-decoration: none;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+    position: static;
+    left: auto;
+}
+
+/* High-contrast two-color :focus-visible outline (WCAG 2.4.7 C40/C45) */
+:focus-visible {
+    outline: 3px solid #ffd32a !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 5px #0b1218 !important;
+}
+path.leaflet-interactive.a11y-hit-target {
+    pointer-events: all !important;
+    cursor: pointer;
+}
+path.leaflet-interactive.a11y-hit-target:hover {
+    stroke: #ffffff !important;
+    stroke-opacity: 0.8 !important;
+    stroke-width: 2px !important;
+}
+path.leaflet-interactive:focus-visible,
+path.leaflet-interactive.a11y-hit-target:focus-visible {
+    outline: 3px solid #ffd32a !important;
+    outline-offset: 2px !important;
+    stroke: #ffd32a !important;
+    stroke-opacity: 1 !important;
+    stroke-width: 3px !important;
+    filter: drop-shadow(0 0 3px #0b1218) !important;
+    box-shadow: none !important;
+}
+
+/* Accessible Leaflet Zoom, Pan-and-Reset, Layer, and Popup controls (>= 32x32px) */
+.leaflet-control-zoom a {
+    width: 34px !important;
+    height: 34px !important;
+    line-height: 32px !important;
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    background-color: #1e272e !important;
+    color: #ffffff !important;
+    border-color: #636e72 !important;
+}
+.leaflet-control-zoom a:hover {
+    background-color: #0984e3 !important;
+    color: #ffffff !important;
+}
+.leaflet-control-pan-toolbar {
+    background: rgba(30, 39, 46, 0.96);
+    border: 2px solid #636e72;
+    border-radius: 6px;
+    padding: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+.pan-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(3, 34px);
+    gap: 4px;
+    align-items: center;
+    justify-items: center;
+}
+.pan-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: 1px solid #8395a7;
+    border-radius: 4px;
+    background: #2d3436;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.pan-btn:hover {
+    background: #0984e3;
+    border-color: #ffffff;
+}
+.pan-btn-north { grid-column: 2; grid-row: 1; }
+.pan-btn-west { grid-column: 1; grid-row: 2; }
+.pan-btn-reset { grid-column: 2; grid-row: 2; font-size: 14px; background: #1e272e; }
+.pan-btn-east { grid-column: 3; grid-row: 2; }
+.pan-btn-south { grid-column: 2; grid-row: 3; }
+
+.leaflet-control-layers {
+    background: rgba(30, 39, 46, 0.96) !important;
+    color: #dfe6e9 !important;
+    border: 2px solid #636e72 !important;
+    border-radius: 6px !important;
+    padding: 8px 10px !important;
+}
+.leaflet-control-layers label {
+    display: flex !important;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 3px 4px;
+    margin: 2px 0;
+    cursor: pointer;
+    color: #dfe6e9;
+    font-size: 13px;
+}
+.leaflet-control-layers input[type="radio"],
+.leaflet-control-layers input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: #ffd32a;
+}
+.leaflet-container a.leaflet-popup-close-button {
+    width: 32px !important;
+    height: 32px !important;
+    line-height: 30px !important;
+    font-size: 22px !important;
+    color: #dfe6e9 !important;
+    top: 4px !important;
+    right: 4px !important;
+    border-radius: 4px;
+}
+.leaflet-container a.leaflet-popup-close-button:hover {
+    color: #ffffff !important;
+    background: #636e72;
+}
+.leaflet-popup-content:focus {
+    outline: none;
+}
+
+/* Explicit risk badges in popups and directory (WCAG 1.4.1) */
+.risk-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.risk-badge-high {
+    background: #4a1414;
+    color: #ffeaa7;
+    border: 2px dashed #ffc107;
+}
+.risk-badge-standard {
+    background: #10324a;
+    color: #dfe6e9;
+    border: 2px solid #74b9ff;
+}
+.popup-risk-badge {
+    margin-top: 6px;
+}
+
+/* Synced Keyboard Facility Directory inside #narrative-panel */
+#facility-directory {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 2px solid #636e72;
+}
+#facility-directory h2 {
+    color: #ffffff;
+    font-size: 16px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin: 0 0 8px 0;
+}
+.directory-intro {
+    font-size: 12px;
+    color: #b2bec3;
+    margin: 0 0 12px 0;
+    line-height: 1.45;
+}
+.directory-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.directory-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.directory-field label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #dfe6e9;
+}
+.directory-field input,
+.directory-field select {
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    background: #1e272e;
+    color: #ffffff;
+    border: 1px solid #8395a7;
+    border-radius: 5px;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+.directory-field input::placeholder {
+    color: #95a5a6;
+}
+#directory-status {
+    font-size: 12px;
+    color: #55efc4;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+#directory-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 340px;
+    overflow-y: auto;
+    border: 1px solid #636e72;
+    border-radius: 6px;
+    background: #1e272e;
+}
+#directory-list li {
+    border-bottom: 1px solid #353b48;
+}
+#directory-list li:last-child {
+    border-bottom: none;
+}
+.directory-item-btn {
+    width: 100%;
+    min-height: 44px;
+    padding: 9px 12px;
+    background: transparent;
+    color: #ffffff;
+    border: 0;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: inherit;
+}
+.directory-item-btn:hover {
+    background: #2c3e50;
+}
+.directory-item-btn[aria-current="true"] {
+    background: #1b3a57;
+    border-left: 4px solid #ffd32a;
+}
+.directory-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+}
+.directory-item-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.25;
+}
+.directory-item-meta {
+    font-size: 11px;
+    color: #b2bec3;
+}
+.directory-empty {
+    padding: 16px 12px;
+    font-size: 13px;
+    color: #b2bec3;
+    text-align: center;
+}
 </style>
     
-<div id="narrative-panel">
+<nav class="skip-links" aria-label="Keyboard navigation shortcuts">
+    <a class="skip-link" href="#facility-search">Skip to Facility Directory</a>
+    <a class="skip-link" href="#map-container" id="skip-to-map-controls">Skip to Map Controls</a>
+    <a class="skip-link" href="#map-container" id="skip-to-layer-controls">Skip to Layer Controls</a>
+</nav>
+<div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+<aside id="narrative-panel" aria-label="Analysis and Facility Directory">
     <h1>Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
     <span class="subtitle">A Live Multivariate Analysis of 437 Verified Facilities</span>
     
@@ -155,11 +476,31 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     <p><b>2. The Cost of Idleness:</b> For every active work program a facility supports (prison industries, farming, public works), incident rates decline. Keeping populations actively engaged improves safety outcomes.</p>
     
     <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
-</div>
-<div id="map-container">
-    </div>
-    
+
+    <section id="facility-directory" aria-labelledby="directory-heading">
+        <h2 id="directory-heading">Facility Directory (498 Facilities)</h2>
+        <p class="directory-intro">Search or filter all 498 mapped facilities. Activate any facility to pan the map and open its full BJS &amp; PREA report. Press Escape to close a report and return focus here.</p>
+        <div class="directory-controls">
+            <div class="directory-field">
+                <label for="facility-search">Search by facility name or state</label>
+                <input id="facility-search" type="search" autocomplete="off" placeholder="e.g. Kilby, Alabama, Florida, Federal..." />
+            </div>
+            <div class="directory-field">
+                <label for="risk-filter">Filter by risk group</label>
+                <select id="risk-filter">
+                    <option value="all">All Facilities (498)</option>
+                    <option value="high">High Stress / PREA Concern (272)</option>
+                    <option value="standard">Standard Facility (226)</option>
+                </select>
+            </div>
+        </div>
+        <div id="directory-status" aria-live="polite" role="status">Loading facilities...</div>
+        <ul id="directory-list" role="list" aria-label="Correctional facilities"></ul>
+    </section>
+</aside>
+<main id="map-container" aria-label="Interactive US Correctional Facilities Map">
             <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
+</main>
         
 </body>
 <script>
@@ -172,7 +513,7 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
                     crs: L.CRS.EPSG3857,
                     ...{
   "zoom": 5,
-  "zoomControl": false,
+  "zoomControl": true,
   "preferCanvas": false,
 }
 
@@ -11677,11 +12018,11 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     
             var layer_control_67330fe98479ae9599721b7bc2378e73_layers = {
                 base_layers : {
-                    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
+                    "Dark Basemap" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
                 },
                 overlays :  {
-                    "\ud83d\udea8 High Stress / PREA Concern" : feature_group_b36348c4620d3236707968383e58151f,
-                    "\ud83d\udfe2 Standard Facility" : feature_group_2e6e021a1b339e0c80d970f7c7d7e555,
+                    "\ud83d\udea8 High Stress / PREA Concern (Dashed Ring)" : feature_group_b36348c4620d3236707968383e58151f,
+                    "\ud83d\udfe2 Standard Facility (Solid Ring)" : feature_group_2e6e021a1b339e0c80d970f7c7d7e555,
                 },
             };
             let layer_control_67330fe98479ae9599721b7bc2378e73 = L.control.layers(
@@ -11695,5 +12036,415 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
             ).addTo(map_b896511cc08d7f5d17d710c1e76cb661);
 
         
+(function initMapAccessibility() {
+    var map = map_b896511cc08d7f5d17d710c1e76cb661;
+    var highStressGroup = feature_group_b36348c4620d3236707968383e58151f;
+    var standardGroup = feature_group_2e6e021a1b339e0c80d970f7c7d7e555;
+    var DEFAULT_CENTER = [39.8283, -98.5795];
+    var DEFAULT_ZOOM = 5;
+    var PAN_STEP_PX = 160;
+
+    var liveRegion = document.getElementById("map-live-region");
+    var lastTriggerElement = null;
+    var activeDirectoryButton = null;
+
+    function announce(message) {
+        if (!liveRegion) return;
+        liveRegion.textContent = "";
+        window.setTimeout(function () {
+            liveRegion.textContent = message;
+        }, 20);
+    }
+
+    function toTitleCase(str) {
+        return String(str || "")
+            .trim()
+            .toLowerCase()
+            .replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); });
+    }
+
+    // 1. Custom Single-Pointer Pan & Reset Toolbar (WCAG 2.5.1, 2.5.7, 2.5.8)
+    var PanResetControl = L.Control.extend({
+        options: { position: "topleft" },
+        onAdd: function () {
+            var container = L.DomUtil.create("div", "leaflet-control leaflet-control-pan-toolbar");
+            container.setAttribute("role", "group");
+            container.setAttribute("aria-label", "Map pan and reset controls");
+
+            var grid = L.DomUtil.create("div", "pan-grid", container);
+            var buttons = [
+                { cls: "pan-btn-north", text: "\u2191", label: "Pan map North", action: function () { map.panBy([0, -PAN_STEP_PX], { animate: true }); announce("Panned map North."); } },
+                { cls: "pan-btn-west", text: "\u2190", label: "Pan map West", action: function () { map.panBy([-PAN_STEP_PX, 0], { animate: true }); announce("Panned map West."); } },
+                { cls: "pan-btn-reset", text: "\u2302", label: "Reset map view", action: function () { map.setView(DEFAULT_CENTER, DEFAULT_ZOOM, { animate: true }); announce("Reset map view to national overview."); } },
+                { cls: "pan-btn-east", text: "\u2192", label: "Pan map East", action: function () { map.panBy([PAN_STEP_PX, 0], { animate: true }); announce("Panned map East."); } },
+                { cls: "pan-btn-south", text: "\u2193", label: "Pan map South", action: function () { map.panBy([0, PAN_STEP_PX], { animate: true }); announce("Panned map South."); } }
+            ];
+
+            buttons.forEach(function (cfg) {
+                var btn = L.DomUtil.create("button", "pan-btn " + cfg.cls, grid);
+                btn.type = "button";
+                btn.textContent = cfg.text;
+                btn.setAttribute("aria-label", cfg.label);
+                btn.setAttribute("title", cfg.label);
+                btn.addEventListener("click", function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cfg.action();
+                });
+            });
+
+            L.DomEvent.disableClickPropagation(container);
+            L.DomEvent.disableScrollPropagation(container);
+            return container;
+        }
+    });
+    new PanResetControl().addTo(map);
+
+    // Ensure Space activates Leaflet's zoom <a> controls as well as Enter
+    document.querySelectorAll(".leaflet-control-zoom a").forEach(function (el) {
+        el.addEventListener("keydown", function (e) {
+            if (e.key === " ") {
+                e.preventDefault();
+                el.click();
+            }
+        });
+    });
+
+    // Skip links to map controls and layer controls (bypass 498 SVG markers)
+    var skipToMapBtn = document.getElementById("skip-to-map-controls");
+    if (skipToMapBtn) {
+        skipToMapBtn.addEventListener("click", function (e) {
+            e.preventDefault();
+            var zoomIn = document.querySelector(".leaflet-control-zoom-in");
+            if (zoomIn) zoomIn.focus();
+        });
+    }
+    var skipToLayerBtn = document.getElementById("skip-to-layer-controls");
+    if (skipToLayerBtn) {
+        skipToLayerBtn.addEventListener("click", function (e) {
+            e.preventDefault();
+            var layerInput = document.querySelector(".leaflet-control-layers input");
+            if (layerInput) layerInput.focus();
+        });
+    }
+
+    // 2. Extract metadata, enhance marker visual distinction & 24px+ hit areas, and apply ARIA/keyboard support
+    var facilities = [];
+    var labelCounts = {};
+
+    function parsePopupMetadata(layer, isHighStress) {
+        var popup = layer.getPopup();
+        if (popup) {
+            popup.options.autoPanPaddingTopLeft = L.point(140, 150);
+            popup.options.autoPanPaddingBottomRight = L.point(20, 30);
+        }
+        var content = popup ? popup.getContent() : null;
+        var root = null;
+        if (content instanceof HTMLElement) {
+            root = content;
+        } else if (typeof content === "string") {
+            var tmp = document.createElement("div");
+            tmp.innerHTML = content;
+            root = tmp;
+        }
+
+        var rawName = "Unknown Facility";
+        var rawJurisdiction = "";
+        var rawState = "Unknown State";
+        if (root) {
+            var h3 = root.querySelector("h3");
+            if (h3 && h3.textContent) rawName = h3.textContent.trim();
+            var header = root.querySelector(".drawer-header");
+            if (header) {
+                var subDiv = header.querySelector("div");
+                if (subDiv && subDiv.textContent) {
+                    var parts = subDiv.textContent.split("|").map(function (p) { return p.trim(); });
+                    if (parts.length >= 2) {
+                        rawJurisdiction = parts[0];
+                        rawState = parts[1];
+                    }
+                }
+                // Inject explicit text risk badge into popup header (WCAG 1.4.1)
+                if (!header.querySelector(".popup-risk-badge")) {
+                    var badgeWrap = document.createElement("div");
+                    badgeWrap.className = "popup-risk-badge";
+                    var badge = document.createElement("span");
+                    badge.className = "risk-badge " + (isHighStress ? "risk-badge-high" : "risk-badge-standard");
+                    badge.textContent = isHighStress ? "\u26a0 High Stress / PREA Concern" : "\u25cf Standard Facility";
+                    badgeWrap.appendChild(badge);
+                    header.appendChild(badgeWrap);
+                }
+            }
+        }
+
+        var name = toTitleCase(rawName);
+        var state = toTitleCase(rawState);
+        var jurisdiction = toTitleCase(rawJurisdiction);
+        var riskGroup = isHighStress ? "High Stress / PREA Concern" : "Standard Facility";
+
+        var baseLabel = name + ", " + state + ", " + riskGroup;
+        labelCounts[baseLabel] = (labelCounts[baseLabel] || 0) + 1;
+        var ariaLabel = labelCounts[baseLabel] > 1 ? (baseLabel + " (" + jurisdiction + " #" + labelCounts[baseLabel] + ")") : baseLabel;
+
+        return {
+            name: name,
+            state: state,
+            jurisdiction: jurisdiction,
+            riskGroup: riskGroup,
+            isHighStress: isHighStress,
+            ariaLabel: ariaLabel,
+            searchText: (name + " " + state + " " + jurisdiction + " " + riskGroup).toLowerCase()
+        };
+    }
+
+    function applyMarkerAccessibility(entry) {
+        var el = entry.layer.getElement();
+        if (!el) return;
+        el.classList.add("a11y-hit-target");
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("aria-label", entry.ariaLabel);
+        el.setAttribute("aria-haspopup", "dialog");
+
+        if (!el.dataset.a11yBound) {
+            el.dataset.a11yBound = "true";
+            el.addEventListener("keydown", function (e) {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    lastTriggerElement = el;
+                    map.panTo(entry.latLng, { animate: true });
+                    entry.layer.openPopup();
+                    announce("Opened details for " + entry.ariaLabel + ". Press Escape to close.");
+                }
+            });
+            el.addEventListener("click", function () {
+                lastTriggerElement = el;
+            });
+        }
+    }
+
+    function processFeatureGroup(group, isHighStress) {
+        var originalLayers = group.getLayers().slice();
+        originalLayers.forEach(function (layer) {
+            if (!(layer instanceof L.CircleMarker)) return;
+            var latLng = layer.getLatLng();
+            var origOpts = Object.assign({}, layer.options);
+            var origRadius = origOpts.radius || 4;
+            var meta = parsePopupMetadata(layer, isHighStress);
+
+            // Render crisp non-interactive visual marker preserving original colors/radii
+            var visualOpts = {
+                radius: origRadius,
+                color: isHighStress ? "#ffc107" : (origOpts.color || "#ffffff"),
+                fillColor: origOpts.fillColor || (isHighStress ? "#ff0000" : "#0984e3"),
+                fillOpacity: origOpts.fillOpacity != null ? origOpts.fillOpacity : 0.85,
+                opacity: 1.0,
+                weight: isHighStress ? 2.5 : (origOpts.weight || 2),
+                dashArray: isHighStress ? "4, 3" : null,
+                interactive: false
+            };
+            L.circleMarker(latLng, visualOpts).addTo(group);
+
+            // Add distinct dashed outer double-ring for High Stress facilities (WCAG 1.4.1)
+            if (isHighStress) {
+                L.circleMarker(latLng, {
+                    radius: origRadius + 3.5,
+                    color: "#ffc107",
+                    weight: 2,
+                    opacity: 0.95,
+                    dashArray: "4, 3",
+                    fill: false,
+                    interactive: false
+                }).addTo(group);
+            }
+
+            // Expand existing interactive marker to >= 24x24px transparent hit target (WCAG 2.5.8)
+            layer.setRadius(12.5);
+            layer.setStyle({
+                color: "#ffd32a",
+                opacity: 0,
+                fillColor: "#ffd32a",
+                fillOpacity: 0,
+                weight: 0
+            });
+            layer.bringToFront();
+
+            var entry = Object.assign(meta, {
+                layer: layer,
+                group: group,
+                latLng: latLng
+            });
+            facilities.push(entry);
+
+            applyMarkerAccessibility(entry);
+            layer.on("add", function () {
+                layer.bringToFront();
+                applyMarkerAccessibility(entry);
+            });
+        });
+    }
+
+    processFeatureGroup(highStressGroup, true);
+    processFeatureGroup(standardGroup, false);
+
+    // Re-apply ARIA attributes whenever overlays are re-enabled via layer control
+    map.on("overlayadd", function () {
+        facilities.forEach(function (entry) {
+            if (map.hasLayer(entry.layer)) {
+                entry.layer.bringToFront();
+                applyMarkerAccessibility(entry);
+            }
+        });
+    });
+
+    // Manage popup focus and Escape key restoration
+    map.on("popupopen", function (e) {
+        var popupEl = e.popup.getElement();
+        if (!popupEl) return;
+        var contentEl = popupEl.querySelector(".leaflet-popup-content");
+        if (contentEl) {
+            contentEl.setAttribute("tabindex", "-1");
+            contentEl.setAttribute("role", "region");
+            contentEl.setAttribute("aria-label", "Facility report details");
+            window.setTimeout(function () {
+                contentEl.focus({ preventScroll: true });
+            }, 30);
+        }
+        var closeBtn = popupEl.querySelector(".leaflet-popup-close-button");
+        if (closeBtn) {
+            closeBtn.setAttribute("aria-label", "Close facility report");
+            if (!closeBtn.dataset.a11yBound) {
+                closeBtn.dataset.a11yBound = "true";
+                closeBtn.addEventListener("keydown", function (ev) {
+                    if (ev.key === " ") {
+                        ev.preventDefault();
+                        closeBtn.click();
+                    }
+                });
+            }
+        }
+    });
+
+    map.on("popupclose", function () {
+        if (activeDirectoryButton) {
+            activeDirectoryButton.removeAttribute("aria-current");
+            activeDirectoryButton = null;
+        }
+        if (lastTriggerElement && document.contains(lastTriggerElement)) {
+            var target = lastTriggerElement;
+            lastTriggerElement = null;
+            window.setTimeout(function () {
+                target.focus();
+            }, 10);
+        }
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && map._popup && map.hasLayer(map._popup)) {
+            e.preventDefault();
+            map.closePopup();
+            announce("Closed facility report.");
+        }
+    });
+
+    // 3. Populate and sync the Keyboard Facility Directory
+    facilities.sort(function (a, b) {
+        var stateCmp = a.state.localeCompare(b.state);
+        return stateCmp !== 0 ? stateCmp : a.name.localeCompare(b.name);
+    });
+
+    var searchInput = document.getElementById("facility-search");
+    var riskSelect = document.getElementById("risk-filter");
+    var statusEl = document.getElementById("directory-status");
+    var listEl = document.getElementById("directory-list");
+
+    function openFacilityFromDirectory(entry, buttonEl) {
+        if (activeDirectoryButton) {
+            activeDirectoryButton.removeAttribute("aria-current");
+        }
+        activeDirectoryButton = buttonEl;
+        buttonEl.setAttribute("aria-current", "true");
+        lastTriggerElement = buttonEl;
+
+        if (!map.hasLayer(entry.group)) {
+            entry.group.addTo(map);
+        }
+        var targetZoom = Math.max(map.getZoom(), 7);
+        map.setView(entry.latLng, targetZoom, { animate: false });
+        entry.layer.openPopup();
+        announce("Opened details for " + entry.ariaLabel + ". Press Escape to return to the facility directory.");
+    }
+
+    function renderDirectory() {
+        if (!listEl || !statusEl) return;
+        var query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+        var risk = riskSelect ? riskSelect.value : "all";
+
+        var filtered = facilities.filter(function (f) {
+            if (risk === "high" && !f.isHighStress) return false;
+            if (risk === "standard" && f.isHighStress) return false;
+            if (query && f.searchText.indexOf(query) === -1) return false;
+            return true;
+        });
+
+        statusEl.textContent = "Showing " + filtered.length + " of " + facilities.length + " facilities";
+        listEl.innerHTML = "";
+
+        if (filtered.length === 0) {
+            var emptyLi = document.createElement("li");
+            emptyLi.className = "directory-empty";
+            emptyLi.textContent = "No facilities match your current search or filter.";
+            listEl.appendChild(emptyLi);
+            return;
+        }
+
+        var frag = document.createDocumentFragment();
+        filtered.forEach(function (entry) {
+            var li = document.createElement("li");
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "directory-item-btn";
+            btn.setAttribute("aria-label", entry.ariaLabel);
+
+            var top = document.createElement("span");
+            top.className = "directory-item-top";
+
+            var nameSpan = document.createElement("span");
+            nameSpan.className = "directory-item-name";
+            nameSpan.textContent = entry.name;
+
+            var badgeSpan = document.createElement("span");
+            badgeSpan.className = "risk-badge " + (entry.isHighStress ? "risk-badge-high" : "risk-badge-standard");
+            badgeSpan.textContent = entry.isHighStress ? "\u26a0 High Stress" : "\u25cf Standard";
+
+            top.appendChild(nameSpan);
+            top.appendChild(badgeSpan);
+
+            var metaSpan = document.createElement("span");
+            metaSpan.className = "directory-item-meta";
+            metaSpan.textContent = entry.state + (entry.jurisdiction ? " \u00b7 " + entry.jurisdiction : "");
+
+            btn.appendChild(top);
+            btn.appendChild(metaSpan);
+
+            btn.addEventListener("click", function () {
+                openFacilityFromDirectory(entry, btn);
+            });
+
+            li.appendChild(btn);
+            frag.appendChild(li);
+        });
+        listEl.appendChild(frag);
+    }
+
+    if (searchInput) {
+        searchInput.addEventListener("input", renderDirectory);
+    }
+    if (riskSelect) {
+        riskSelect.addEventListener("change", renderDirectory);
+    }
+    renderDirectory();
+})();
 </script>
 </html>
