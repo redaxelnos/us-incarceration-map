@@ -107,6 +107,8 @@
     window.setTimeout(() => {
       region.textContent = message;
     }, 20);
+  }
+
   function slugify(text) {
     return String(text || "")
       .toLowerCase()
@@ -164,12 +166,6 @@
 
   function formatNumber(num) {
     return Number(num).toLocaleString("en-US");
-  }
-
-  function formatTitleCase(str) {
-    return String(str || "")
-      .toLowerCase()
-      .replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
 
   function computeRadius(population) {
@@ -396,6 +392,8 @@
     });
 
     return new PanResetControl().addTo(map);
+  }
+
   function setupBasemapFailover(
     map,
     { primaryGroup, primaryTileLayers, fallbackLayer, lightLayer }
@@ -816,8 +814,6 @@
     maxWidth: 340,
     autoPanPaddingTopLeft: L.point(24, 150),
     autoPanPaddingBottomRight: L.point(140, 140),
-    autoPanPaddingTopLeft: [24, 148],
-    autoPanPaddingBottomRight: [24, 20],
   };
 
   function buildUniqueMarkerLabel(facility, labelCounts) {
@@ -858,7 +854,6 @@
     }
   }
 
-  function renderMarkers(facilities) {
   function buildFacilityIndex(facilities) {
     if (state.map) {
       state.map.closePopup();
@@ -866,9 +861,9 @@
     state.highStressLayer.clearLayers();
     state.standardLayer.clearLayers();
     state.markerMap.clear();
+    state.markerById.clear();
 
     const labelCounts = new Map();
-    state.markerById.clear();
 
     state.facilityIndex = facilities.map((facility) => {
       const isHigh = facility.risk_tier === "high_stress";
@@ -916,16 +911,64 @@
         applyMarkerA11y(hitMarker, facility, ariaLabel);
       });
 
+      hitMarker.on("click", () => {
+        selectFacility(facility.id, {
+          panMap: false,
+          openPopup: false,
+          scrollRow: true,
+          syncUrl: true,
+        });
+      });
+
       hitMarker.addTo(targetLayer);
       applyMarkerA11y(hitMarker, facility, ariaLabel);
 
+      state.markerById.set(facility.id, hitMarker);
       state.markerMap.set(facility, {
         hitMarker,
         visualMarker,
         outerRing,
         facility,
         ariaLabel,
+        layerGroup: targetLayer,
       });
+
+      return {
+        facility,
+        marker: hitMarker,
+        hitMarker,
+        visualMarker,
+        outerRing,
+        layerGroup: targetLayer,
+        ariaLabel,
+        nameLower: facility.name.toLowerCase(),
+        stateLower: facility.state.toLowerCase(),
+      };
+    });
+  }
+
+  function renderMarkers(visibleFacilities) {
+    const visibleSet = new Set(visibleFacilities);
+    for (const entry of state.facilityIndex) {
+      const shouldShow = visibleSet.has(entry.facility);
+      const isPresent = entry.layerGroup.hasLayer(entry.hitMarker);
+      if (shouldShow && !isPresent) {
+        entry.layerGroup.addLayer(entry.visualMarker);
+        if (entry.outerRing) {
+          entry.layerGroup.addLayer(entry.outerRing);
+        }
+        entry.layerGroup.addLayer(entry.hitMarker);
+        applyMarkerA11y(entry.hitMarker, entry.facility, entry.ariaLabel);
+      } else if (!shouldShow && isPresent) {
+        if (entry.hitMarker.isPopupOpen && entry.hitMarker.isPopupOpen()) {
+          entry.hitMarker.closePopup();
+        }
+        entry.layerGroup.removeLayer(entry.visualMarker);
+        if (entry.outerRing) {
+          entry.layerGroup.removeLayer(entry.outerRing);
+        }
+        entry.layerGroup.removeLayer(entry.hitMarker);
+      }
     }
   }
 
@@ -943,22 +986,17 @@
 
     if (window.innerWidth <= MOBILE_BREAKPOINT) {
       setDrawerCollapsed(true);
-      marker.on("click", () => {
-        selectFacility(facility.id, {
-          panMap: false,
-          openPopup: false,
-          scrollRow: true,
-          syncUrl: true,
-        });
-      });
-
-      if (isHigh) {
-        marker.addTo(state.highStressLayer);
-      } else {
-        marker.addTo(state.standardLayer);
-      }
-      state.markerById.set(facility.id, marker);
     }
+
+    state.lastTriggerEl = triggerEl || null;
+    state.shouldFocusPopup = true;
+
+    const targetZoom = Math.max(state.map.getZoom(), 7);
+    state.map.setView([facility.latitude, facility.longitude], targetZoom, {
+      animate: false,
+    });
+    entry.hitMarker.openPopup();
+    announce(`Opened details for ${entry.ariaLabel}`);
   }
 
   function getSortedFacilities(sourceList) {
@@ -1251,15 +1289,11 @@
       if (opts.openPopup) {
         marker.openPopup();
       }
-      const layerGroup = isHigh ? state.highStressLayer : state.standardLayer;
-      return {
-        facility,
-        marker,
-        layerGroup,
-        nameLower: facility.name.toLowerCase(),
-        stateLower: facility.state.toLowerCase(),
-      };
-    });
+    }
+
+    if (opts.syncUrl) {
+      syncUrlState();
+    }
   }
 
   function populateStateFilter(facilities) {
@@ -1277,16 +1311,6 @@
       opt.textContent = formatTitleCase(st);
       stateSelect.appendChild(opt);
     }
-
-    state.lastTriggerEl = triggerEl || null;
-    state.shouldFocusPopup = true;
-
-    const targetZoom = Math.max(state.map.getZoom(), 7);
-    state.map.setView([facility.latitude, facility.longitude], targetZoom, {
-      animate: false,
-    });
-    entry.hitMarker.openPopup();
-    announce(`Opened details for ${entry.ariaLabel}`);
   }
 
   function renderFacilityDirectory(facilities) {
@@ -1331,9 +1355,6 @@
     }
 
     listEl.appendChild(fragment);
-    if (opts.syncUrl) {
-      syncUrlState();
-    }
   }
 
   function toggleCompare(id, checked) {
@@ -1395,13 +1416,11 @@
       let match = true;
 
       if (query) {
-        const matchName = f.name.toLowerCase().includes(query);
-        const matchState = f.state.toLowerCase().includes(query);
+        const matchName = entry.nameLower.includes(query);
+        const matchState = entry.stateLower.includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
-        if (!matchName && !matchState && !matchJur) return false;
         const matchAbbr = f.stateAbbr.toLowerCase() === query;
-        if (!matchName && !matchState && !matchAbbr) return false;
-        if (!entry.nameLower.includes(query) && !entry.stateLower.includes(query)) {
+        if (!matchName && !matchState && !matchJur && !matchAbbr) {
           match = false;
         }
       }
@@ -1416,17 +1435,8 @@
       }
       if (match && f.prea_incidents < minPrea) match = false;
 
-      const isPresent = entry.layerGroup.hasLayer(entry.marker);
       if (match) {
         filtered.push(f);
-        if (!isPresent) {
-          entry.layerGroup.addLayer(entry.marker);
-        }
-      } else if (isPresent) {
-        if (entry.marker.isPopupOpen && entry.marker.isPopupOpen()) {
-          entry.marker.closePopup();
-        }
-        entry.layerGroup.removeLayer(entry.marker);
       }
     }
 
@@ -1517,8 +1527,13 @@
     if (!state.map.hasLayer(entry.layerGroup)) {
       entry.layerGroup.addTo(state.map);
     }
-    if (!entry.layerGroup.hasLayer(entry.marker)) {
-      entry.layerGroup.addLayer(entry.marker);
+    if (!entry.layerGroup.hasLayer(entry.hitMarker)) {
+      entry.layerGroup.addLayer(entry.visualMarker);
+      if (entry.outerRing) {
+        entry.layerGroup.addLayer(entry.outerRing);
+      }
+      entry.layerGroup.addLayer(entry.hitMarker);
+      applyMarkerA11y(entry.hitMarker, entry.facility, entry.ariaLabel);
     }
 
     const targetLatLng = L.latLng(entry.facility.latitude, entry.facility.longitude);
@@ -1773,9 +1788,6 @@
       });
     }
 
-    // Search and filter inputs (two-way synced between floating filter bar and Facility Directory)
-    const searchInput = document.getElementById("search-input");
-    const dirSearchInput = document.getElementById("facility-search");
     // Guard Leaflet map clicks and scroll wheel under the floating filter bar
     const filterBarEl = document.getElementById("facility-filter-bar");
     if (filterBarEl && typeof L !== "undefined" && L.DomEvent) {
@@ -1792,8 +1804,9 @@
       });
     }
 
-    // Search and filter inputs
+    // Search and filter inputs (two-way synced between floating filter bar and Facility Directory)
     const searchInput = document.getElementById("search-input");
+    const dirSearchInput = document.getElementById("facility-search");
     const autocompleteList = document.getElementById("facility-autocomplete");
     const stateSelect = document.getElementById("filter-state");
     const tierSelect = document.getElementById("filter-tier");
@@ -1842,6 +1855,8 @@
           layerToggle.focus();
         }
       });
+    }
+
     function resetAllFilters() {
       state.filters = {
         query: "",
@@ -1854,8 +1869,10 @@
         minPrea: 0,
       };
       if (searchInput) searchInput.value = "";
+      if (dirSearchInput) dirSearchInput.value = "";
       if (stateSelect) stateSelect.value = "all";
       if (tierSelect) tierSelect.value = "all";
+      if (dirRiskSelect) dirRiskSelect.value = "all";
       if (jurSelect) jurSelect.value = "all";
       if (psychSelect) psychSelect.value = "all";
       if (occupancySelect) occupancySelect.value = "0";
@@ -1870,16 +1887,6 @@
         state.filters.query = e.target.value;
         if (dirSearchInput && dirSearchInput.value !== e.target.value) {
           dirSearchInput.value = e.target.value;
-        }
-        applyFilters();
-      });
-    }
-
-    if (dirSearchInput) {
-      dirSearchInput.addEventListener("input", (e) => {
-        state.filters.query = e.target.value;
-        if (searchInput && searchInput.value !== e.target.value) {
-          searchInput.value = e.target.value;
         }
         applyFilters();
         renderAutocomplete(e.target.value);
@@ -1920,6 +1927,16 @@
           e.preventDefault();
           closeAutocomplete();
         }
+      });
+    }
+
+    if (dirSearchInput) {
+      dirSearchInput.addEventListener("input", (e) => {
+        state.filters.query = e.target.value;
+        if (searchInput && searchInput.value !== e.target.value) {
+          searchInput.value = e.target.value;
+        }
+        applyFilters();
       });
     }
 
@@ -2009,23 +2026,6 @@
     }
 
     if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        state.filters = {
-          query: "",
-          tier: "all",
-          jurisdiction: "all",
-          psych: "all",
-          minPrea: 0,
-        };
-        if (searchInput) searchInput.value = "";
-        if (dirSearchInput) dirSearchInput.value = "";
-        if (tierSelect) tierSelect.value = "all";
-        if (dirRiskSelect) dirRiskSelect.value = "all";
-        if (jurSelect) jurSelect.value = "all";
-        if (psychSelect) psychSelect.value = "all";
-        if (preaSelect) preaSelect.value = "0";
-        applyFilters();
-      });
       resetBtn.addEventListener("click", resetAllFilters);
     }
 
@@ -2284,8 +2284,8 @@
       state.manifest = manifest;
 
       renderManifest(manifest);
-      populateStateFilter(facilities);
-      buildFacilityIndex(facilities);
+      populateStateFilter(state.facilities);
+      buildFacilityIndex(state.facilities);
       applyFilters();
       restoreFromUrl();
 

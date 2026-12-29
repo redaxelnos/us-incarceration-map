@@ -2,8 +2,10 @@
 """Automated verification for Canvas marker rendering and lazy popups/tooltips."""
 
 import gzip
+from html.parser import HTMLParser
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +18,110 @@ MAX_RAW_BYTES = 95_000
 MAX_GZIP_BYTES = 25_000
 EXPECTED_TOTAL_FACILITIES = 498
 EXPECTED_TIER_COUNTS = {"high_stress": 272, "standard": 226}
+
+HTML_VOID_ELEMENTS = frozenset({
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+})
+
+
+class _HTMLStructureValidator(HTMLParser):
+    """Validates unique DOM IDs and balanced non-void tag nesting."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.seen_ids: dict[str, int] = {}
+        self.duplicate_ids: list[str] = []
+        self.tag_stack: list[tuple[str, int]] = []
+        self.tag_errors: list[str] = []
+
+    def _record_id(self, attrs: list[tuple[str, str | None]]) -> None:
+        line = self.getpos()[0]
+        for attr_name, attr_val in attrs:
+            if attr_name.lower() == "id" and attr_val is not None:
+                if attr_val in self.seen_ids:
+                    self.duplicate_ids.append(
+                        f"#{attr_val} (lines {self.seen_ids[attr_val]} and {line})"
+                    )
+                else:
+                    self.seen_ids[attr_val] = line
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        self._record_id(attrs)
+        if tag_lower not in HTML_VOID_ELEMENTS:
+            self.tag_stack.append((tag_lower, self.getpos()[0]))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._record_id(attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_lower = tag.lower()
+        line = self.getpos()[0]
+        if not self.tag_stack:
+            self.tag_errors.append(f"Unexpected closing </{tag_lower}> at line {line}")
+            return
+        open_tag, open_line = self.tag_stack[-1]
+        if open_tag != tag_lower:
+            self.tag_errors.append(
+                f"Mismatched closing </{tag_lower}> at line {line} "
+                f"(expected </{open_tag}> opened at line {open_line})"
+            )
+            return
+        self.tag_stack.pop()
+
+
+def _check_js_syntax(app_js_path: Path) -> None:
+    try:
+        result = subprocess.run(
+            ["node", "--check", str(app_js_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise AssertionError(
+            "Node.js ('node') is required on PATH to syntax-check app.js"
+        ) from exc
+
+    if result.returncode != 0:
+        details = (result.stderr or result.stdout or "").strip()
+        raise AssertionError(
+            f"JavaScript syntax check failed for {app_js_path.name}:\n{details}"
+        )
+
+
+def _check_html_structure(html_text: str, index_path: Path) -> None:
+    parser = _HTMLStructureValidator()
+    parser.feed(html_text)
+    parser.close()
+
+    assert not parser.duplicate_ids, (
+        f"Duplicate DOM id attribute(s) in {index_path.name}: "
+        + ", ".join(parser.duplicate_ids)
+    )
+    unclosed = [
+        f"<{tag}> opened at line {line}" for tag, line in parser.tag_stack
+    ]
+    all_tag_errors = parser.tag_errors + [
+        f"Unclosed {item}" for item in unclosed
+    ]
+    assert not all_tag_errors, (
+        f"Unbalanced HTML tag nesting in {index_path.name}:\n  - "
+        + "\n  - ".join(all_tag_errors)
+    )
 
 
 def verify(root: Path = ROOT) -> None:
@@ -37,7 +143,13 @@ def verify(root: Path = ROOT) -> None:
         f"Gzipped index.html size {gzip_size:,} bytes exceeds limit {MAX_GZIP_BYTES:,} bytes"
     )
 
-    # 2. Canvas renderer enabled in app.js
+    # 2. JavaScript syntax validation via Node.js
+    _check_js_syntax(app_js_path)
+
+    # 3. HTML unique IDs and balanced non-void tag nesting
+    _check_html_structure(html_text, index_path)
+
+    # 4. Canvas renderer enabled in app.js
     assert re.search(r"preferCanvas\s*:\s*true", app_js), (
         "Missing preferCanvas: true in L.map options"
     )
@@ -45,7 +157,7 @@ def verify(root: Path = ROOT) -> None:
         "Found preferCanvas: false in app.js"
     )
 
-    # 3. Structured JSON facility dataset integrity
+    # 5. Structured JSON facility dataset integrity
     facilities = json.loads(facilities_path.read_text(encoding="utf-8"))
     assert isinstance(facilities, list), "data/facilities.json must be a JSON array"
     assert len(facilities) == EXPECTED_TOTAL_FACILITIES, (
@@ -60,11 +172,11 @@ def verify(root: Path = ROOT) -> None:
         f"Tier counts {tier_counts} != expected {EXPECTED_TIER_COUNTS}"
     )
 
-    # 4. Zero eager jQuery popup DOM parsing
+    # 6. Zero eager jQuery popup DOM parsing
     assert "$(" not in html_text, "Found unexpected jQuery '$(' in index.html"
     assert "$(" not in app_js, "Found unexpected jQuery '$(' in app.js"
 
-    # 5. Lazy bindPopup and bindTooltip builders with HTML escaping
+    # 7. Lazy bindPopup and bindTooltip builders with HTML escaping
     assert re.search(r"\.bindPopup\(\s*(?:\([^)]*\)\s*=>|function\b)", app_js), (
         "Missing lazy bindPopup(fn, ...) callback in app.js"
     )
@@ -84,7 +196,8 @@ def verify(root: Path = ROOT) -> None:
         f"{raw_size:,} raw HTML bytes ({gzip_size:,} gzip bytes), "
         f"{len(facilities)} facilities "
         f"(high_stress: {tier_counts['high_stress']}, standard: {tier_counts['standard']}), "
-        f"preferCanvas: true, lazy bindPopup & bindTooltip enabled."
+        f"preferCanvas: true, lazy bindPopup & bindTooltip enabled, "
+        f"JS syntax valid, HTML IDs unique & tags balanced."
     )
 
 

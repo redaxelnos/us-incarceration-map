@@ -230,7 +230,7 @@
         <div id="map-container" class="map-container" role="region" aria-label="Interactive US correctional facilities map"></div>
 
         <!-- Floating Top-Left Search, Filter & Export Toolbar -->
-        <section class="filter-bar" aria-label="Search and filter facilities">
+        <section id="facility-filter-bar" class="filter-bar" aria-label="Search and filter facilities">
           <div class="filter-primary-row">
             <button
               id="mobile-drawer-open"
@@ -254,11 +254,39 @@
               <input
                 id="search-input"
                 type="search"
+                role="combobox"
+                aria-expanded="false"
+                aria-autocomplete="list"
+                aria-controls="facility-autocomplete"
                 placeholder="Search facility or state..."
                 aria-label="Search facility or state"
                 autocomplete="off"
               />
+              <ul
+                id="facility-autocomplete"
+                class="autocomplete-list is-hidden"
+                role="listbox"
+                aria-label="Matching facilities"
+              ></ul>
             </div>
+
+            <span id="visible-count-badge" class="count-badge tabular-nums" aria-live="polite">
+              0 / 0
+            </span>
+
+            <button
+              id="toggle-filters-btn"
+              class="icon-btn desktop-only"
+              type="button"
+              aria-expanded="true"
+              aria-controls="filter-controls-group"
+              aria-label="Collapse or expand filter controls"
+              title="Collapse or expand filters"
+            >
+              <svg class="toggle-filters-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="18 15 12 9 6 15"></polyline>
+              </svg>
+            </button>
 
             <button
               id="mobile-filters-toggle"
@@ -272,6 +300,10 @@
           </div>
 
           <div id="filter-controls-group" class="filter-controls-group">
+            <select id="filter-state" class="filter-select" aria-label="State">
+              <option value="all">State: All</option>
+            </select>
+
             <select id="filter-tier" class="filter-select" aria-label="Risk Tier">
               <option value="all">Risk Tier: All</option>
               <option value="high_stress">High Stress</option>
@@ -284,91 +316,29 @@
               <option value="FEDERAL">Federal</option>
               <option value="COUNTY">County</option>
             </select>
-      <!-- Floating Top-Left Search, Filter & Export Toolbar -->
-      <section id="facility-filter-bar" class="filter-bar" aria-label="Search and filter facilities">
-        <div class="filter-primary-row">
-          <button
-            id="mobile-drawer-open"
-            class="icon-btn mobile-only"
-            type="button"
-            aria-label="Open analytical drawer"
-            title="Open narrative &amp; methodology"
-          >
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
-
-          <div class="search-field">
-            <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
-              id="search-input"
-              type="search"
-              role="combobox"
-              aria-expanded="false"
-              aria-autocomplete="list"
-              aria-controls="facility-autocomplete"
-              placeholder="Search facility or state..."
-              aria-label="Search facility or state"
-              autocomplete="off"
-            />
-            <ul
-              id="facility-autocomplete"
-              class="autocomplete-list is-hidden"
-              role="listbox"
-              aria-label="Matching facilities"
-            ></ul>
-          </div>
-
-          <span id="visible-count-badge" class="count-badge tabular-nums" aria-live="polite">
-            0 / 0
-          </span>
-
-          <button
-            id="toggle-filters-btn"
-            class="icon-btn desktop-only"
-            type="button"
-            aria-expanded="true"
-            aria-controls="filter-controls-group"
-            aria-label="Collapse or expand filter controls"
-            title="Collapse or expand filters"
-          >
-            <svg class="toggle-filters-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="18 15 12 9 6 15"></polyline>
-            </svg>
-          </button>
-
-          <button
-            id="mobile-filters-toggle"
-            class="secondary-btn mobile-only"
-            type="button"
-            aria-expanded="false"
-            aria-controls="filter-controls-group"
-          >
-            <span>Filters</span>
-          </button>
-        </div>
-
-        <div id="filter-controls-group" class="filter-controls-group">
-          <select id="filter-state" class="filter-select" aria-label="State">
-            <option value="all">State: All</option>
-          </select>
-
-          <select id="filter-tier" class="filter-select" aria-label="Risk Tier">
-            <option value="all">Risk Tier: All</option>
-            <option value="high_stress">High Stress</option>
-            <option value="standard">Standard</option>
-          </select>
 
             <select id="filter-psych" class="filter-select" aria-label="Psych Unit">
               <option value="all">Psych Unit: All</option>
               <option value="yes">Psych Unit: Yes</option>
               <option value="no">Psych Unit: No</option>
+            </select>
+
+            <select id="filter-occupancy" class="filter-select" aria-label="Minimum Occupancy">
+              <option value="0">Occupancy: Any</option>
+              <option value="75">Occupancy &ge; 75%</option>
+              <option value="90">Occupancy &ge; 90%</option>
+              <option value="100">Occupancy &ge; 100%</option>
+              <option value="125">Occupancy &ge; 125%</option>
+              <option value="150">Occupancy &ge; 150%</option>
+            </select>
+
+            <select id="filter-programs" class="filter-select" aria-label="Active Work and Rehab Programs">
+              <option value="all">Programs: Any</option>
+              <option value="0">Programs: 0</option>
+              <option value="1">Programs: 1</option>
+              <option value="2">Programs: 2</option>
+              <option value="3">Programs: 3</option>
+              <option value="4">Programs: 4</option>
             </select>
 
             <select id="filter-prea" class="filter-select" aria-label="Minimum PREA Incidents">
@@ -378,47 +348,19 @@
               <option value="36">PREA &ge; 36</option>
             </select>
 
-            <span id="visible-count-badge" class="count-badge tabular-nums" aria-live="polite">
-              0 / 0
-            </span>
+            <button id="fit-results-btn" class="secondary-btn" type="button" title="Fit map view to matching facilities">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <polyline points="9 21 3 21 3 15"></polyline>
+                <line x1="21" y1="3" x2="14" y2="10"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
+              </svg>
+              <span>Fit results</span>
+            </button>
 
             <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
               Reset
             </button>
-          <select id="filter-occupancy" class="filter-select" aria-label="Minimum Occupancy">
-            <option value="0">Occupancy: Any</option>
-            <option value="75">Occupancy &ge; 75%</option>
-            <option value="90">Occupancy &ge; 90%</option>
-            <option value="100">Occupancy &ge; 100%</option>
-            <option value="125">Occupancy &ge; 125%</option>
-            <option value="150">Occupancy &ge; 150%</option>
-          </select>
-
-          <select id="filter-programs" class="filter-select" aria-label="Active Work and Rehab Programs">
-            <option value="all">Programs: Any</option>
-            <option value="0">Programs: 0</option>
-            <option value="1">Programs: 1</option>
-            <option value="2">Programs: 2</option>
-            <option value="3">Programs: 3</option>
-            <option value="4">Programs: 4</option>
-          </select>
-
-          <select id="filter-prea" class="filter-select" aria-label="Minimum PREA Incidents">
-            <option value="0">Min PREA: Any</option>
-            <option value="12">PREA &ge; 12</option>
-            <option value="24">PREA &ge; 24</option>
-            <option value="36">PREA &ge; 36</option>
-          </select>
-
-          <button id="fit-results-btn" class="secondary-btn" type="button" title="Fit map view to matching facilities">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="15 3 21 3 21 9"></polyline>
-              <polyline points="9 21 3 21 3 15"></polyline>
-              <line x1="21" y1="3" x2="14" y2="10"></line>
-              <line x1="3" y1="21" x2="10" y2="14"></line>
-            </svg>
-            <span>Fit results</span>
-          </button>
 
             <button id="export-csv-btn" class="primary-btn" type="button">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -429,17 +371,22 @@
               <span>Export CSV</span>
             </button>
           </div>
+
+          <div id="filter-empty-state" class="filter-empty-state is-hidden" role="status">
+            <span>No facilities match the active filters.</span>
+            <button id="empty-reset-btn" class="secondary-btn" type="button">Reset filters</button>
+          </div>
         </section>
 
         <!-- Bottom-Left Compact Map Legend -->
         <aside id="map-legend" class="map-legend" aria-label="Map legend">
           <div class="legend-item">
             <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
-            <span id="legend-high-label">High Stress</span>
+            <span id="legend-high-label">High Stress (Dashed Ring)</span>
           </div>
           <div class="legend-item">
             <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
-            <span id="legend-standard-label">Standard Facility</span>
+            <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
           </div>
           <div class="legend-item legend-size">
             <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
@@ -447,6 +394,12 @@
             <span>Circle size = Population</span>
           </div>
         </aside>
+
+        <!-- Basemap Degraded-Mode Banner (hidden unless basemap tiles fail) -->
+        <div id="basemap-status-banner" class="basemap-status-banner" role="status" aria-live="polite" hidden>
+          <span>Basemap tiles are currently unavailable. Facility markers and popups remain interactive.</span>
+          <button id="basemap-retry-btn" class="secondary-btn basemap-retry-btn" type="button">Retry basemap</button>
+        </div>
 
         <!-- Error Banner (hidden unless data fetch fails) -->
         <div id="status-banner" class="status-banner is-hidden" role="alert"></div>
@@ -468,28 +421,7 @@
             <span id="drawer-row-count" class="tabular-nums">498 Verified Facilities</span>
             <span id="drawer-compare-badge" class="drawer-count-pill is-hidden"></span>
           </button>
-        </div>
 
-        <div id="filter-empty-state" class="filter-empty-state is-hidden" role="status">
-          <span>No facilities match the active filters.</span>
-          <button id="empty-reset-btn" class="secondary-btn" type="button">Reset filters</button>
-        </div>
-      </section>
-
-      <!-- Bottom-Left Compact Map Legend -->
-      <aside id="map-legend" class="map-legend" aria-label="Map legend">
-        <div class="legend-item">
-          <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
-          <span id="legend-high-label">High Stress (Dashed Ring)</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
-          <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
-        </div>
-        <div class="legend-item legend-size">
-          <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
-          <span class="legend-ring legend-ring-lg" aria-hidden="true"></span>
-          <span>Circle size = Population</span>
           <div class="facility-drawer-actions">
             <button type="button" id="toolbar-copy-link-btn" class="drawer-btn" title="Copy shareable link to current view">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -533,8 +465,6 @@
           </div>
         </div>
 
-      <!-- Screen Reader Live Region for Map Actions -->
-      <div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
         <div id="facility-drawer-body" class="facility-drawer-body">
           <!-- Side-by-Side Comparison Tray -->
           <div id="compare-tray" class="compare-tray" aria-label="Side-by-side facility comparison">
@@ -580,14 +510,9 @@
           </div>
         </div>
       </section>
-      <!-- Basemap Degraded-Mode Banner (hidden unless basemap tiles fail) -->
-      <div id="basemap-status-banner" class="basemap-status-banner" role="status" aria-live="polite" hidden>
-        <span>Basemap tiles are currently unavailable. Facility markers and popups remain interactive.</span>
-        <button id="basemap-retry-btn" class="secondary-btn basemap-retry-btn" type="button">Retry basemap</button>
-      </div>
 
-      <!-- Error Banner (hidden unless data fetch fails) -->
-      <div id="status-banner" class="status-banner is-hidden" role="alert"></div>
+      <!-- Screen Reader Live Region for Map Actions -->
+      <div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     </main>
   </div>
 
