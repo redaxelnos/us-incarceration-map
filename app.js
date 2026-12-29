@@ -4,6 +4,8 @@
   const FACILITIES_URL = "data/facilities.json";
   const MANIFEST_URL = "data/data_manifest.json";
   const MOBILE_BREAKPOINT = 768;
+  const DEFAULT_MAP_CENTER = [39.8283, -98.5795];
+  const DEFAULT_MAP_ZOOM = 4;
 
   const state = {
     facilities: [],
@@ -71,6 +73,16 @@
     const countsEl = document.getElementById("manifest-counts");
     if (countsEl) {
       countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(highCount)} High Stress, ${formatNumber(standardCount)} Standard)`;
+    }
+
+    const legendHighEl = document.getElementById("legend-high-label");
+    if (legendHighEl) {
+      legendHighEl.textContent = `High Stress (${formatNumber(highCount)})`;
+    }
+
+    const legendStdEl = document.getElementById("legend-standard-label");
+    if (legendStdEl) {
+      legendStdEl.textContent = `Standard Facility (${formatNumber(standardCount)})`;
     }
 
     const tierSelect = document.getElementById("filter-tier");
@@ -173,14 +185,45 @@
 
   function initMap() {
     const map = L.map("map-container", {
-      center: [39.8283, -98.5795],
-      zoom: 4,
+      center: DEFAULT_MAP_CENTER,
+      zoom: DEFAULT_MAP_ZOOM,
       minZoom: 3,
       maxZoom: 18,
       zoomControl: true,
+      preferCanvas: true,
     });
 
     map.zoomControl.setPosition("topright");
+
+    const ResetViewControl = L.Control.extend({
+      options: { position: "topright" },
+      onAdd(leafletMap) {
+        const container = L.DomUtil.create(
+          "div",
+          "leaflet-bar leaflet-control leaflet-control-reset"
+        );
+        const button = L.DomUtil.create("a", "leaflet-control-reset-btn", container);
+        button.href = "#";
+        button.role = "button";
+        button.title = "Reset map view";
+        button.setAttribute("aria-label", "Reset map view");
+        button.innerHTML =
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>' +
+          '<polyline points="3 3 3 8 8 8"></polyline>' +
+          "</svg>";
+
+        L.DomEvent.disableClickPropagation(container);
+        L.DomEvent.disableScrollPropagation(container);
+        L.DomEvent.on(button, "click", (e) => {
+          L.DomEvent.preventDefault(e);
+          leafletMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+        });
+
+        return container;
+      },
+    });
+    new ResetViewControl().addTo(map);
 
     const darkBasemap = L.layerGroup([
       L.tileLayer(
@@ -218,14 +261,16 @@
     };
 
     const overlays = {
-      "High Stress / PREA Concern": highStressLayer,
-      "Standard Facility": standardLayer,
+      '<span class="layer-swatch layer-swatch-high" aria-hidden="true"></span> High Stress / PREA Concern':
+        highStressLayer,
+      '<span class="layer-swatch layer-swatch-standard" aria-hidden="true"></span> Standard Facility':
+        standardLayer,
     };
 
     const layerControl = L.control
       .layers(baseLayers, overlays, {
         position: "topright",
-        collapsed: window.innerWidth <= 960,
+        collapsed: true,
         autoZIndex: true,
       })
       .addTo(map);
@@ -255,6 +300,10 @@
     const eyebrowClass = isHigh ? "is-high" : "is-standard";
     const psychText = facility.psychiatric_unit ? "Yes" : "No";
     const psychClass = facility.psychiatric_unit ? "is-positive" : "";
+    const ratePer100 =
+      facility.population > 0
+        ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
+        : "0.00";
 
     return `
       <div class="facility-popup">
@@ -290,42 +339,70 @@
             <div class="popup-tile-value tabular-nums">${Number(facility.max_custody).toFixed(1)}%</div>
           </div>
           <div class="popup-tile popup-tile-wide">
-            <span class="popup-tile-label">PREA Incidents</span>
-            <span class="popup-tile-value is-alert tabular-nums">${formatNumber(facility.prea_incidents)}</span>
+            <span class="popup-tile-label">PREA Abuse Incidents</span>
+            <span class="popup-tile-value is-alert tabular-nums">
+              ${formatNumber(facility.prea_incidents)}
+              <span class="popup-rate">(${escapeHtml(ratePer100)} / 100 inmates)</span>
+            </span>
           </div>
         </div>
         <div class="popup-source-note">
-          <span>Source: BJS CSFCF &amp; PREA</span>
+          <span>Source: BJS Census (CSFCF) &amp; PREA</span>
           <span>${isHigh ? "High Stress Tier" : "Standard Tier"}</span>
+        </div>
+        <div class="popup-glossary">
+          <strong>PREA:</strong> Prison Rape Elimination Act &middot;
+          <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State &amp; Federal Adult Correctional Facilities
         </div>
       </div>
     `;
   }
 
+  const MARKER_STYLES = {
+    high_stress: {
+      color: "#ffc107",
+      weight: 2,
+      opacity: 0.95,
+      fillColor: "#ff5451",
+      fillOpacity: 0.85,
+    },
+    standard: {
+      color: "#dae2fd",
+      weight: 1.5,
+      opacity: 0.95,
+      fillColor: "#4d8eff",
+      fillOpacity: 0.85,
+    },
+  };
+
+  const TOOLTIP_OPTIONS = {
+    sticky: true,
+    direction: "top",
+    offset: [0, -6],
+    className: "facility-tooltip",
+  };
+
+  const POPUP_OPTIONS = {
+    maxWidth: 340,
+  };
+
   function buildFacilityIndex(facilities) {
+    if (state.map) {
+      state.map.closePopup();
+    }
     state.highStressLayer.clearLayers();
     state.standardLayer.clearLayers();
 
     state.facilityIndex = facilities.map((facility) => {
       const isHigh = facility.risk_tier === "high_stress";
+      const baseStyle = isHigh ? MARKER_STYLES.high_stress : MARKER_STYLES.standard;
       const marker = L.circleMarker([facility.latitude, facility.longitude], {
+        ...baseStyle,
         radius: computeRadius(facility.population),
-        color: isHigh ? "#ffc107" : "#dae2fd",
-        weight: isHigh ? 2 : 1.5,
-        opacity: 0.95,
-        fillColor: isHigh ? "#ff5451" : "#4d8eff",
-        fillOpacity: 0.85,
       });
 
-      marker.bindTooltip(buildTooltipHtml(facility), {
-        direction: "top",
-        offset: [0, -6],
-        className: "facility-tooltip",
-      });
-
-      marker.bindPopup(buildPopupHtml(facility), {
-        maxWidth: 340,
-      });
+      marker.bindTooltip(() => buildTooltipHtml(facility), TOOLTIP_OPTIONS);
+      marker.bindPopup(() => buildPopupHtml(facility), POPUP_OPTIONS);
 
       const layerGroup = isHigh ? state.highStressLayer : state.standardLayer;
       return {
@@ -667,6 +744,19 @@
     if (backdrop) {
       backdrop.addEventListener("click", () => setDrawerCollapsed(true));
     }
+
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (backdrop && panel) {
+        const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
+        const isCollapsed = panel.classList.contains("is-collapsed");
+        backdrop.classList.toggle("is-visible", isMobile && !isCollapsed);
+      }
+      if (state.map) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => state.map.invalidateSize(), 150);
+      }
+    });
 
     // Mobile filter drawer toggle
     const mobileFiltersToggle = document.getElementById("mobile-filters-toggle");
