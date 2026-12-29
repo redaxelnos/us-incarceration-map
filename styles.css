@@ -873,6 +873,34 @@ body {
   outline-offset: -2px;
 }
 
+.leaflet-control-reset {
+  border: 1px solid var(--control-border) !important;
+  border-radius: var(--radius-lg) !important;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg) !important;
+}
+
+.leaflet-control-reset a {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  background: rgba(23, 31, 51, 0.95) !important;
+  color: var(--on-surface) !important;
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+}
+
+.leaflet-control-reset a:hover {
+  background: var(--surface-high) !important;
+  color: #ffffff !important;
+}
+
+.leaflet-control-reset a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 .leaflet-control-layers {
   background: rgba(23, 31, 51, 0.95) !important;
   backdrop-filter: blur(10px);

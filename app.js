@@ -4,6 +4,8 @@
   const FACILITIES_URL = "data/facilities.json";
   const MANIFEST_URL = "data/data_manifest.json";
   const MOBILE_BREAKPOINT = 768;
+  const DEFAULT_MAP_CENTER = [39.8283, -98.5795];
+  const DEFAULT_MAP_ZOOM = 4;
 
   const state = {
     facilities: [],
@@ -171,8 +173,8 @@
 
   function initMap() {
     const map = L.map("map-container", {
-      center: [39.8283, -98.5795],
-      zoom: 4,
+      center: DEFAULT_MAP_CENTER,
+      zoom: DEFAULT_MAP_ZOOM,
       minZoom: 3,
       maxZoom: 18,
       zoomControl: true,
@@ -180,6 +182,36 @@
     });
 
     map.zoomControl.setPosition("topright");
+
+    const ResetViewControl = L.Control.extend({
+      options: { position: "topright" },
+      onAdd(leafletMap) {
+        const container = L.DomUtil.create(
+          "div",
+          "leaflet-bar leaflet-control leaflet-control-reset"
+        );
+        const button = L.DomUtil.create("a", "leaflet-control-reset-btn", container);
+        button.href = "#";
+        button.role = "button";
+        button.title = "Reset map view";
+        button.setAttribute("aria-label", "Reset map view");
+        button.innerHTML =
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>' +
+          '<polyline points="3 3 3 8 8 8"></polyline>' +
+          "</svg>";
+
+        L.DomEvent.disableClickPropagation(container);
+        L.DomEvent.disableScrollPropagation(container);
+        L.DomEvent.on(button, "click", (e) => {
+          L.DomEvent.preventDefault(e);
+          leafletMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+        });
+
+        return container;
+      },
+    });
+    new ResetViewControl().addTo(map);
 
     const darkBasemap = L.layerGroup([
       L.tileLayer(
@@ -332,6 +364,7 @@
   };
 
   const TOOLTIP_OPTIONS = {
+    sticky: true,
     direction: "top",
     offset: [0, -6],
     className: "facility-tooltip",
@@ -499,6 +532,19 @@
     if (backdrop) {
       backdrop.addEventListener("click", () => setDrawerCollapsed(true));
     }
+
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (backdrop && panel) {
+        const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
+        const isCollapsed = panel.classList.contains("is-collapsed");
+        backdrop.classList.toggle("is-visible", isMobile && !isCollapsed);
+      }
+      if (state.map) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => state.map.invalidateSize(), 150);
+      }
+    });
 
     // Mobile filter drawer toggle
     const mobileFiltersToggle = document.getElementById("mobile-filters-toggle");
