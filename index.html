@@ -1,372 +1,288 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    
-    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
-    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
-    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
-    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
-    
-            <meta name="viewport" content="width=device-width,
-                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-            <style>
-                #map_b896511cc08d7f5d17d710c1e76cb661 {
-                    position: relative;
-                    width: 100.0%;
-                    height: 100.0%;
-                    left: 0.0%;
-                    top: 0.0%;
-                }
-                .leaflet-container { font-size: 1rem; }
-            </style>
-
-            <style>html, body {
-                width: 100%;
-                height: 100%;
-                margin: 0;
-                padding: 0;
-            }
-            </style>
-
-            <style>#map {
-                position:absolute;
-                top:0;
-                bottom:0;
-                right:0;
-                left:0;
-                }
-            </style>
-
-            <script>
-                L_NO_TOUCH = false;
-                L_DISABLE_3D = false;
-            </script>
-
-        
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>US Incarceration Map — Spatial &amp; Statistical Facility Analytics</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171f33'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%234d8eff' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ff5451'/%3E%3C/svg%3E"
+  />
+  <meta
+    name="description"
+    content="Interactive spatial and statistical analytics dashboard mapping 498 U.S. correctional facilities from BJS CSFCF and PREA records."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-    
-    
-<style>
-body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
-#narrative-panel { width: 450px; min-width: 450px; height: 100vh; overflow-y: auto; background: #2d3436; border-right: 3px solid #0984e3; padding: 30px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
-#map-container { flex-grow: 1; height: 100vh; position: relative; }
-.folium-map { width: 100% !important; height: 100% !important; position: absolute !important; }
-h1 { color: #ffffff; font-size: 24px; text-transform: uppercase; margin-top: 0; margin-bottom: 10px; line-height: 1.2; }
-.subtitle { color: #0984e3; font-weight: bold; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 25px; display: block; }
-p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
-.highlight { color: #55efc4; font-weight: bold; }
-.highlight-bad { color: #ff7675; font-weight: bold; }
-.chart-container { background: #1e272e; padding: 20px; border-radius: 8px; border: 1px solid #636e72; margin: 30px 0; }
-.chart-title { color: #ffffff; font-size: 13px; text-transform: uppercase; margin-bottom: 15px; font-weight: bold; }
-.bar-row { display: flex; align-items: center; margin-bottom: 12px; font-size: 12px; }
-.bar-label { width: 120px; text-align: right; padding-right: 15px; color: #b2bec3; }
-.bar-track { flex-grow: 1; display: flex; align-items: center; position: relative; }
-.bar-center { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #636e72; z-index: 0; }
-.bar { height: 18px; border-radius: 3px; z-index: 1; display: flex; align-items: center; font-size: 10px; color: #fff; font-weight: bold; white-space: nowrap; }
-.bar.negative { background: #55efc4; justify-content: flex-end; padding-right: 5px; }
-.bar.positive { background: #ff7675; justify-content: flex-start; padding-left: 5px; }
-.leaflet-popup-content-wrapper { background: #1e272e !important; color: #dfe6e9 !important; border-radius: 8px !important; }
-.leaflet-popup-tip { background: #1e272e !important; }
-.leaflet-popup-content { width: 340px !important; margin: 12px !important; font-family: sans-serif; line-height: 1.4; }
-.drawer-header { border-bottom: 2px solid #0984e3; padding-bottom: 6px; margin-bottom: 10px; }
-.data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; margin-bottom: 10px; }
-.data-card { background: #2d3436; padding: 8px; border-radius: 5px; border: 1px solid #636e72; }
-.source-tag { font-size: 10px; color: #55efc4; display: block; margin-top: 2px; }
-</style>
-    
-<div id="narrative-panel">
-    <h1>Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
-    <span class="subtitle">A Live Multivariate Analysis of 437 Verified Facilities</span>
-    
-    <p>Administrative safety mapping often falls into a trap: estimating missing data to force a map to look complete. This dashboard calculates risk live. By enforcing a strict inner-join across Bureau of Justice Statistics (BJS) censuses and PREA audits, the underlying engine has isolated a pristine dataset of <b>n = 437 fully verified facilities</b>.</p>
-    
-    <p>When holding variables like facility age, overcrowding, and staffing constant in a multi-variable regression, a startling mathematical narrative emerges: <span class='highlight'>institutional violence is largely driven by unmanaged idleness and psychiatric crises</span>, not just bed space.</p>
+  <div id="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
 
-    <div class="chart-container">
-        <div class="chart-title">Impact on PREA Abuse Rates (Live Coefficients)</div>
-        
-    <div class="bar-row">
-        <div class="bar-label">Mental Health Unit</div>
-        <div class="bar-track">
-            <div class="bar-center"></div>
-            
-            <div style="width: 50%; display: flex; justify-content: flex-end;">
-                <div class="bar negative" style="width: 90.0%;"> -1.82 (p < 0.001)</div>
-            </div>
-            <div style="width: 50%;"></div>
-        
-        </div>
-    </div>
-    
-        
-    <div class="bar-row">
-        <div class="bar-label">Program Richness</div>
-        <div class="bar-track">
-            <div class="bar-center"></div>
-            
-            <div style="width: 50%; display: flex; justify-content: flex-end;">
-                <div class="bar negative" style="width: 30.749672338175348%;"> -0.62 (p < 0.001)</div>
-            </div>
-            <div style="width: 50%;"></div>
-        
-        </div>
-    </div>
-    
-        
-    <div class="bar-row">
-        <div class="bar-label">Max Custody Ratio</div>
-        <div class="bar-track">
-            <div class="bar-center"></div>
-            
-            <div style="width: 50%; display: flex; justify-content: flex-end;">
-                <div class="bar negative" style="width: 3%;"> -0.03 (p < 0.001)</div>
-            </div>
-            <div style="width: 50%;"></div>
-        
-        </div>
-    </div>
-    
-        
-    <div class="bar-row">
-        <div class="bar-label">Overcrowding</div>
-        <div class="bar-track">
-            <div class="bar-center"></div>
-            
-            <div style="width: 50%;"></div>
-            <div style="width: 50%; display: flex; justify-content: flex-start;">
-                <div class="bar positive" style="width: 3%;">+0.02 (p = 0.012)</div>
-            </div>
-        
-        </div>
-    </div>
-    
-    </div>
+    <!-- Collapsible Left Narrative & Analytics Drawer -->
+    <aside id="narrative-panel" class="narrative-panel" aria-label="Analytical narrative and dataset provenance">
+      <button
+        id="drawer-toggle"
+        class="drawer-toggle"
+        type="button"
+        aria-expanded="true"
+        aria-controls="narrative-panel"
+        aria-label="Toggle analytical drawer"
+        title="Collapse or expand analytical drawer"
+      >
+        <svg class="toggle-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
 
-    <p><b>1. The Psychiatric Safety Net:</b> The single greatest mitigator of violence is a dedicated mental health treatment unit. Facilities with these units see their PREA abuse rates plummet by 1.82 incidents per 100 inmates.</p>
-    
-    <p><b>2. The Cost of Idleness:</b> For every active work program a facility supports (prison industries, farming, public works), incident rates decline. Keeping populations actively engaged improves safety outcomes.</p>
-    
-    <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
-</div>
-<div id="map-container">
-    </div>
-    
-            <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
-        
+      <div id="drawer-inner" class="drawer-inner">
+        <div class="drawer-content">
+          <!-- Brand Header -->
+          <header class="brand-header">
+            <div class="brand-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="brand-title">US Incarceration Map</div>
+              <div class="brand-subtitle">Spatial &amp; Statistical Facility Analytics</div>
+            </div>
+          </header>
+
+          <!-- Primary Section Navigation -->
+          <nav class="drawer-nav" aria-label="Primary sections">
+            <a class="nav-link is-active" href="#overview" data-section="overview">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+                <line x1="8" y1="2" x2="8" y2="18"></line>
+                <line x1="16" y1="6" x2="16" y2="22"></line>
+              </svg>
+              <span>Overview</span>
+            </a>
+            <a class="nav-link" href="#methodology" data-section="methodology">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+              <span>Methodology</span>
+            </a>
+            <a class="nav-link" href="#coefficients" data-section="coefficients">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="20" x2="18" y2="10"></line>
+                <line x1="12" y1="20" x2="12" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="14"></line>
+              </svg>
+              <span>Model Coefficients</span>
+            </a>
+          </nav>
+
+          <!-- Overview / Analytical Title -->
+          <section id="overview" class="narrative-section">
+            <h1 class="narrative-headline">Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
+            <p id="manifest-subtitle" class="narrative-subline">Loading dataset metadata…</p>
+          </section>
+
+          <!-- Compact Provenance & Methodology Block -->
+          <section id="methodology" class="provenance-card" aria-label="Dataset provenance and methodology">
+            <div class="provenance-summary-row">
+              <span id="manifest-counts" class="provenance-counts tabular-nums">Loading facility counts…</span>
+              <span class="status-dot" aria-hidden="true"></span>
+            </div>
+
+            <details id="methodology-details" class="provenance-details">
+              <summary class="provenance-toggle">
+                <span>Methodology &amp; Vintage</span>
+                <svg class="expand-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </summary>
+              <div id="manifest-methodology-body" class="provenance-body">
+                <p>Loading provenance and vintage records…</p>
+              </div>
+            </details>
+          </section>
+
+          <!-- Published Model Coefficients Diverging Bar Chart -->
+          <section id="coefficients" class="chart-card" aria-label="Published model coefficients">
+            <div class="chart-header">
+              <h2 class="chart-title">Impact on PREA Abuse Rates (Published Model Coefficients)</h2>
+              <p id="regression-sample-note" class="chart-caption">
+                Published offline regression estimates (not live client-side calculations).
+              </p>
+            </div>
+            <div id="coefficients-chart" class="coefficients-list" role="list">
+              <!-- Populated dynamically from data/data_manifest.json -->
+            </div>
+            <div class="chart-axis-legend">
+              <span>&larr; Protective (Lower Risk)</span>
+              <span>Risk Factor &rarr;</span>
+            </div>
+          </section>
+
+          <!-- Key Analytical Findings -->
+          <section id="about" class="narrative-findings" aria-label="Key findings">
+            <p>
+              Contrary to conventional policy assumptions, raw facility overcrowding (<span class="text-risk">+0.02</span>) exhibits a minimal direct coefficient on reported PREA abuse rates once clinical and programmatic infrastructure are controlled.
+            </p>
+            <p>
+              Dedicated <span class="text-protective">Mental Health Units (-1.82)</span> and higher <span class="text-protective">Program Richness (-0.62)</span> emerge as the strongest protective factors, substantially reducing institutional violence across state and federal facilities.
+            </p>
+          </section>
+        </div>
+
+        <!-- Drawer Footer Links -->
+        <footer class="drawer-footer">
+          <a id="footer-sources-link" class="footer-link" href="#methodology">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+            </svg>
+            <span>Data Sources</span>
+          </a>
+          <a id="footer-about-link" class="footer-link" href="#about">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <span>About</span>
+          </a>
+        </footer>
+      </div>
+    </aside>
+
+    <!-- Main Interactive Map Workspace -->
+    <main id="map-workspace" class="map-workspace">
+      <!-- Leaflet Map Container -->
+      <div id="map-container" class="map-container" role="region" aria-label="Interactive US correctional facilities map"></div>
+
+      <!-- Floating Top-Left Search, Filter & Export Toolbar -->
+      <section class="filter-bar" aria-label="Search and filter facilities">
+        <div class="filter-primary-row">
+          <button
+            id="mobile-drawer-open"
+            class="icon-btn mobile-only"
+            type="button"
+            aria-label="Open analytical drawer"
+            title="Open narrative &amp; methodology"
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+
+          <div class="search-field">
+            <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search facility or state..."
+              aria-label="Search facility or state"
+              autocomplete="off"
+            />
+          </div>
+
+          <button
+            id="mobile-filters-toggle"
+            class="secondary-btn mobile-only"
+            type="button"
+            aria-expanded="false"
+            aria-controls="filter-controls-group"
+          >
+            <span>Filters</span>
+          </button>
+        </div>
+
+        <div id="filter-controls-group" class="filter-controls-group">
+          <select id="filter-tier" class="filter-select" aria-label="Risk Tier">
+            <option value="all">Risk Tier: All</option>
+            <option value="high_stress">High Stress</option>
+            <option value="standard">Standard</option>
+          </select>
+
+          <select id="filter-jurisdiction" class="filter-select" aria-label="Jurisdiction">
+            <option value="all">Jurisdiction: All</option>
+            <option value="STATE">State</option>
+            <option value="FEDERAL">Federal</option>
+            <option value="COUNTY">County</option>
+          </select>
+
+          <select id="filter-psych" class="filter-select" aria-label="Psych Unit">
+            <option value="all">Psych Unit: All</option>
+            <option value="yes">Psych Unit: Yes</option>
+            <option value="no">Psych Unit: No</option>
+          </select>
+
+          <select id="filter-prea" class="filter-select" aria-label="Minimum PREA Incidents">
+            <option value="0">Min PREA: Any</option>
+            <option value="12">PREA &ge; 12</option>
+            <option value="24">PREA &ge; 24</option>
+            <option value="36">PREA &ge; 36</option>
+          </select>
+
+          <span id="visible-count-badge" class="count-badge tabular-nums" aria-live="polite">
+            0 / 0
+          </span>
+
+          <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
+            Reset
+          </button>
+
+          <button id="export-csv-btn" class="primary-btn" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Bottom-Left Compact Map Legend -->
+      <aside id="map-legend" class="map-legend" aria-label="Map legend">
+        <div class="legend-item">
+          <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
+          <span>High Stress</span>
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
+          <span>Standard Facility</span>
+        </div>
+        <div class="legend-item legend-size">
+          <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
+          <span class="legend-ring legend-ring-lg" aria-hidden="true"></span>
+          <span>Circle size = Population</span>
+        </div>
+      </aside>
+
+      <!-- Error Banner (hidden unless data fetch fails) -->
+      <div id="status-banner" class="status-banner is-hidden" role="alert"></div>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
 </body>
-<script>
-    
-    
-            var map_b896511cc08d7f5d17d710c1e76cb661 = L.map(
-                "map_b896511cc08d7f5d17d710c1e76cb661",
-                {
-                    center: [39.8283, -98.5795],
-                    crs: L.CRS.EPSG3857,
-                    ...{
-  "zoom": 5,
-  "zoomControl": false,
-  "preferCanvas": false,
-}
-
-                }
-            );
-
-            
-
-        
-    
-            var tile_layer_1922c3ba57c5c3e79f742e638eb51d57 = L.tileLayer(
-                "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-                {
-  "minZoom": 0,
-  "maxZoom": 18,
-  "maxNativeZoom": 18,
-  "noWrap": false,
-  "attribution": "\u0026copy; CARTO \u0026copy; OpenStreetMap",
-  "subdomains": "abc",
-  "detectRetina": false,
-  "tms": false,
-  "opacity": 1,
-}
-
-            );
-        
-    
-            tile_layer_1922c3ba57c5c3e79f742e638eb51d57.addTo(map_b896511cc08d7f5d17d710c1e76cb661);
-        
-    
-            var feature_group_b36348c4620d3236707968383e58151f = L.featureGroup(
-                {
-}
-            );
-        
-            feature_group_b36348c4620d3236707968383e58151f.addTo(map_b896511cc08d7f5d17d710c1e76cb661);
-
-            var feature_group_2e6e021a1b339e0c80d970f7c7d7e555 = L.featureGroup({});
-            feature_group_2e6e021a1b339e0c80d970f7c7d7e555.addTo(map_b896511cc08d7f5d17d710c1e76cb661);
-
-            var BASE_MARKER_OPTIONS = {
-                bubblingMouseEvents: true,
-                dashArray: null,
-                dashOffset: null,
-                fill: true,
-                fillOpacity: 0.85,
-                fillRule: "evenodd",
-                lineCap: "round",
-                lineJoin: "round",
-                opacity: 1.0,
-                stroke: true,
-                weight: 2
-            };
-
-            var FACILITY_LAYERS = {
-                high_stress: feature_group_b36348c4620d3236707968383e58151f,
-                standard: feature_group_2e6e021a1b339e0c80d970f7c7d7e555
-            };
-
-            function createElement(tag, attrs, children) {
-                var el = document.createElement(tag);
-                if (attrs) {
-                    Object.keys(attrs).forEach(function (key) {
-                        if (key === "className") {
-                            el.className = attrs[key];
-                        } else if (key === "style") {
-                            el.setAttribute("style", attrs[key]);
-                        } else {
-                            el.setAttribute(key, attrs[key]);
-                        }
-                    });
-                }
-                if (children) {
-                    children.forEach(function (child) {
-                        if (typeof child === "string" || typeof child === "number") {
-                            el.appendChild(document.createTextNode(String(child)));
-                        } else if (child) {
-                            el.appendChild(child);
-                        }
-                    });
-                }
-                return el;
-            }
-
-            function buildFacilityPopup(facility) {
-                return createElement("div", { style: "width: 100.0%; height: 100.0%;" }, [
-                    createElement("div", { className: "drawer-header" }, [
-                        createElement("h3", { style: "margin: 0; color: #ffffff; font-size: 15px; text-transform: uppercase;" }, [
-                            facility.name
-                        ]),
-                        createElement("div", { style: "color: #b2bec3; font-size: 10px;" }, [
-                            facility.jurisdiction + " | " + facility.state + " | VERIFIED CENSUS SUBJECT"
-                        ])
-                    ]),
-                    createElement("div", { className: "data-grid" }, [
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["Population:"]),
-                            createElement("br"),
-                            facility.pop,
-                            createElement("br"),
-                            createElement("span", { className: "source-tag" }, ["BJS CSFCF"])
-                        ]),
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["Occupancy:"]),
-                            createElement("br"),
-                            facility.occ
-                        ]),
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["Staff per 100:"]),
-                            createElement("br"),
-                            facility.staff
-                        ]),
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["Psych Unit:"]),
-                            createElement("br"),
-                            facility.psych
-                        ])
-                    ]),
-                    createElement("div", { className: "data-card", style: "margin-bottom: 8px;" }, [
-                        createElement("b", null, ["Work & Rehab Programs Active:"]),
-                        " " + facility.programs + " ",
-                        createElement("span", { className: "source-tag" }, ["BJS CSFCF (Verified Infrastructure)"])
-                    ]),
-                    createElement("div", { className: "data-grid" }, [
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["Max Custody:"]),
-                            createElement("br"),
-                            facility.maxCustody
-                        ]),
-                        createElement("div", { className: "data-card" }, [
-                            createElement("b", null, ["PREA Incidents:"]),
-                            createElement("br"),
-                            createElement("span", { style: "color: #ff7675; font-size: 14px;" }, [
-                                facility.prea
-                            ])
-                        ])
-                    ])
-                ]);
-            }
-
-            fetch("./facilities.json")
-                .then(function (response) {
-                    if (!response.ok) {
-                        throw new Error("HTTP " + response.status + " " + response.statusText);
-                    }
-                    return response.json();
-                })
-                .then(function (facilities) {
-                    if (!Array.isArray(facilities)) {
-                        throw new Error("Expected an array of facility records in facilities.json");
-                    }
-                    facilities.forEach(function (facility) {
-                        var targetGroup = FACILITY_LAYERS[facility.layer];
-                        if (!targetGroup) {
-                            console.warn("Skipping facility with unknown layer:", facility.layer, facility.name);
-                            return;
-                        }
-                        var marker = L.circleMarker(
-                            [facility.lat, facility.lng],
-                            Object.assign({}, BASE_MARKER_OPTIONS, {
-                                radius: facility.radius,
-                                color: facility.color,
-                                fillColor: facility.fillColor
-                            })
-                        ).addTo(targetGroup);
-
-                        var popup = L.popup({ maxWidth: 400 });
-                        popup.setContent(buildFacilityPopup(facility));
-                        marker.bindPopup(popup);
-                    });
-                })
-                .catch(function (error) {
-                    console.error("Failed to load facility data from ./facilities.json:", error);
-                });
-
-            var layer_control_67330fe98479ae9599721b7bc2378e73_layers = {
-                base_layers : {
-                    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
-                },
-                overlays :  {
-                    "\ud83d\udea8 High Stress / PREA Concern" : feature_group_b36348c4620d3236707968383e58151f,
-                    "\ud83d\udfe2 Standard Facility" : feature_group_2e6e021a1b339e0c80d970f7c7d7e555,
-                },
-            };
-            let layer_control_67330fe98479ae9599721b7bc2378e73 = L.control.layers(
-                layer_control_67330fe98479ae9599721b7bc2378e73_layers.base_layers,
-                layer_control_67330fe98479ae9599721b7bc2378e73_layers.overlays,
-                {
-  "position": "topright",
-  "collapsed": false,
-  "autoZIndex": true,
-}
-            ).addTo(map_b896511cc08d7f5d17d710c1e76cb661);
-
-        
-</script>
 </html>
