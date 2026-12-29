@@ -166,6 +166,7 @@
       minZoom: 3,
       maxZoom: 18,
       zoomControl: true,
+      preferCanvas: true,
     });
 
     map.zoomControl.setPosition("topright");
@@ -290,6 +291,33 @@
     `;
   }
 
+  const MARKER_STYLES = {
+    high_stress: {
+      color: "#ffc107",
+      weight: 2,
+      opacity: 0.95,
+      fillColor: "#ff5451",
+      fillOpacity: 0.85,
+    },
+    standard: {
+      color: "#dae2fd",
+      weight: 1.5,
+      opacity: 0.95,
+      fillColor: "#4d8eff",
+      fillOpacity: 0.85,
+    },
+  };
+
+  const TOOLTIP_OPTIONS = {
+    direction: "top",
+    offset: [0, -6],
+    className: "facility-tooltip",
+  };
+
+  const POPUP_OPTIONS = {
+    maxWidth: 340,
+  };
+
   function renderMarkers(facilities) {
     if (state.map) {
       state.map.closePopup();
@@ -299,24 +327,14 @@
 
     for (const facility of facilities) {
       const isHigh = facility.risk_tier === "high_stress";
+      const baseStyle = isHigh ? MARKER_STYLES.high_stress : MARKER_STYLES.standard;
       const marker = L.circleMarker([facility.latitude, facility.longitude], {
+        ...baseStyle,
         radius: computeRadius(facility.population),
-        color: isHigh ? "#ffc107" : "#dae2fd",
-        weight: isHigh ? 2 : 1.5,
-        opacity: 0.95,
-        fillColor: isHigh ? "#ff5451" : "#4d8eff",
-        fillOpacity: 0.85,
       });
 
-      marker.bindTooltip(buildTooltipHtml(facility), {
-        direction: "top",
-        offset: [0, -6],
-        className: "facility-tooltip",
-      });
-
-      marker.bindPopup(buildPopupHtml(facility), {
-        maxWidth: 340,
-      });
+      marker.bindTooltip(() => buildTooltipHtml(facility), TOOLTIP_OPTIONS);
+      marker.bindPopup(() => buildPopupHtml(facility), POPUP_OPTIONS);
 
       if (isHigh) {
         marker.addTo(state.highStressLayer);
