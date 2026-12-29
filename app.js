@@ -4,8 +4,8 @@
   const FACILITIES_URL = "data/facilities.json";
   const MANIFEST_URL = "data/data_manifest.json";
   const MOBILE_BREAKPOINT = 768;
-  const DEFAULT_CENTER = [39.8283, -98.5795];
-  const DEFAULT_ZOOM = 4;
+  const DEFAULT_MAP_CENTER = [39.8283, -98.5795];
+  const DEFAULT_MAP_ZOOM = 4;
   const PAN_STEP_PX = 160;
   const HIT_TARGET_RADIUS = 12.5;
 
@@ -14,6 +14,7 @@
     filtered: [],
     manifest: null,
     map: null,
+    hitSvgRenderer: null,
     highStressLayer: null,
     standardLayer: null,
     layerControl: null,
@@ -75,6 +76,16 @@
     const countsEl = document.getElementById("manifest-counts");
     if (countsEl) {
       countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(highCount)} High Stress, ${formatNumber(standardCount)} Standard)`;
+    }
+
+    const legendHighEl = document.getElementById("legend-high-label");
+    if (legendHighEl) {
+      legendHighEl.textContent = `High Stress (Dashed Ring, ${formatNumber(highCount)})`;
+    }
+
+    const legendStdEl = document.getElementById("legend-standard-label");
+    if (legendStdEl) {
+      legendStdEl.textContent = `Standard Facility (Solid Ring, ${formatNumber(standardCount)})`;
     }
 
     const tierSelect = document.getElementById("filter-tier");
@@ -221,7 +232,7 @@
             symbol: "\u2302",
             label: "Reset map view",
             run: () => {
-              map.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+              map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
               announce("Reset map view to continental United States");
             },
           },
@@ -269,12 +280,15 @@
 
   function initMap() {
     const map = L.map("map-container", {
-      center: DEFAULT_CENTER,
-      zoom: DEFAULT_ZOOM,
+      center: DEFAULT_MAP_CENTER,
+      zoom: DEFAULT_MAP_ZOOM,
       minZoom: 3,
       maxZoom: 18,
       zoomControl: true,
+      preferCanvas: true,
     });
+
+    state.hitSvgRenderer = L.svg();
 
     map.zoomControl.setPosition("topright");
 
@@ -294,6 +308,43 @@
     map.on("zoomend", () => {
       announce(`Map zoom level ${map.getZoom()}`);
     });
+
+    const ResetViewControl = L.Control.extend({
+      options: { position: "topright" },
+      onAdd(leafletMap) {
+        const container = L.DomUtil.create(
+          "div",
+          "leaflet-bar leaflet-control leaflet-control-reset"
+        );
+        const button = L.DomUtil.create("a", "leaflet-control-reset-btn", container);
+        button.href = "#";
+        button.role = "button";
+        button.title = "Reset map view";
+        button.setAttribute("aria-label", "Reset map view");
+        button.innerHTML =
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>' +
+          '<polyline points="3 3 3 8 8 8"></polyline>' +
+          "</svg>";
+
+        L.DomEvent.disableClickPropagation(container);
+        L.DomEvent.disableScrollPropagation(container);
+        L.DomEvent.on(button, "click", (e) => {
+          L.DomEvent.preventDefault(e);
+          leafletMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+          announce("Reset map view to continental United States");
+        });
+        button.addEventListener("keydown", (e) => {
+          if (e.key === " ") {
+            e.preventDefault();
+            button.click();
+          }
+        });
+
+        return container;
+      },
+    });
+    new ResetViewControl().addTo(map);
 
     const darkBasemap = L.layerGroup([
       L.tileLayer(
@@ -331,14 +382,16 @@
     };
 
     const overlays = {
-      "High Stress / PREA Concern (Dashed Ring)": highStressLayer,
-      "Standard Facility (Solid Ring)": standardLayer,
+      '<span class="layer-swatch layer-swatch-high" aria-hidden="true"></span> High Stress / PREA Concern (Dashed Ring)':
+        highStressLayer,
+      '<span class="layer-swatch layer-swatch-standard" aria-hidden="true"></span> Standard Facility (Solid Ring)':
+        standardLayer,
     };
 
     const layerControl = L.control
       .layers(baseLayers, overlays, {
         position: "topright",
-        collapsed: window.innerWidth <= 960,
+        collapsed: true,
         autoZIndex: true,
       })
       .addTo(map);
@@ -419,6 +472,10 @@
     const riskLabel = isHigh ? "High Stress / PREA Concern" : "Standard Facility";
     const psychText = facility.psychiatric_unit ? "Yes" : "No";
     const psychClass = facility.psychiatric_unit ? "is-positive" : "";
+    const ratePer100 =
+      facility.population > 0
+        ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
+        : "0.00";
 
     return `
       <div class="facility-popup">
@@ -457,17 +514,58 @@
             <div class="popup-tile-value tabular-nums">${Number(facility.max_custody).toFixed(1)}%</div>
           </div>
           <div class="popup-tile popup-tile-wide">
-            <span class="popup-tile-label">PREA Incidents</span>
-            <span class="popup-tile-value is-alert tabular-nums">${formatNumber(facility.prea_incidents)}</span>
+            <span class="popup-tile-label">PREA Abuse Incidents</span>
+            <span class="popup-tile-value is-alert tabular-nums">
+              ${formatNumber(facility.prea_incidents)}
+              <span class="popup-rate">(${escapeHtml(ratePer100)} / 100 inmates)</span>
+            </span>
           </div>
         </div>
         <div class="popup-source-note">
-          <span>Source: BJS CSFCF &amp; PREA</span>
+          <span>Source: BJS Census (CSFCF) &amp; PREA</span>
           <span>${isHigh ? "High Stress Tier" : "Standard Tier"}</span>
+        </div>
+        <div class="popup-glossary">
+          <strong>PREA:</strong> Prison Rape Elimination Act &middot;
+          <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State &amp; Federal Adult Correctional Facilities
         </div>
       </div>
     `;
   }
+
+  const MARKER_STYLES = {
+    high_stress: {
+      color: "#ffc107",
+      weight: 2,
+      opacity: 0.95,
+      dashArray: "4, 3",
+      fillColor: "#ff5451",
+      fillOpacity: 0.85,
+      interactive: false,
+    },
+    standard: {
+      color: "#dae2fd",
+      weight: 1.5,
+      opacity: 0.95,
+      dashArray: null,
+      fillColor: "#4d8eff",
+      fillOpacity: 0.85,
+      interactive: false,
+    },
+  };
+
+  const TOOLTIP_OPTIONS = {
+    sticky: true,
+    direction: "top",
+    offset: [0, -8],
+    className: "facility-tooltip",
+  };
+
+  const POPUP_OPTIONS = {
+    maxWidth: 340,
+    autoPanPaddingTopLeft: L.point(24, 150),
+    autoPanPaddingBottomRight: L.point(140, 140),
+  };
 
   function buildUniqueMarkerLabel(facility, labelCounts) {
     const riskLabel =
@@ -522,17 +620,12 @@
       const targetLayer = isHigh ? state.highStressLayer : state.standardLayer;
       const visualRadius = computeRadius(facility.population);
       const ariaLabel = buildUniqueMarkerLabel(facility, labelCounts);
+      const baseStyle = isHigh ? MARKER_STYLES.high_stress : MARKER_STYLES.standard;
 
-      // 1. Crisp non-interactive visual marker (dashed stroke for High Stress)
+      // 1. Crisp non-interactive Canvas visual marker (dashed stroke for High Stress)
       const visualMarker = L.circleMarker([facility.latitude, facility.longitude], {
+        ...baseStyle,
         radius: visualRadius,
-        color: isHigh ? "#ffc107" : "#dae2fd",
-        weight: isHigh ? 2 : 1.5,
-        opacity: 0.95,
-        dashArray: isHigh ? "4, 3" : null,
-        fillColor: isHigh ? "#ff5451" : "#4d8eff",
-        fillOpacity: 0.85,
-        interactive: false,
       }).addTo(targetLayer);
 
       // 2. Non-color double dashed outer ring for High Stress facilities (WCAG 1.4.1)
@@ -549,8 +642,9 @@
         }).addTo(targetLayer);
       }
 
-      // 3. Transparent >= 24x24px interactive hit-target ring (WCAG 2.5.8, 2.1.1, 4.1.2)
+      // 3. Transparent >= 24x24px SVG interactive hit-target ring (WCAG 2.5.8, 2.1.1, 4.1.2)
       const hitMarker = L.circleMarker([facility.latitude, facility.longitude], {
+        renderer: state.hitSvgRenderer,
         radius: Math.max(HIT_TARGET_RADIUS, visualRadius),
         color: "#000000",
         weight: 1,
@@ -560,17 +654,8 @@
         interactive: true,
       });
 
-      hitMarker.bindTooltip(buildTooltipHtml(facility), {
-        direction: "top",
-        offset: [0, -8],
-        className: "facility-tooltip",
-      });
-
-      hitMarker.bindPopup(buildPopupHtml(facility), {
-        maxWidth: 340,
-        autoPanPaddingTopLeft: L.point(24, 185),
-        autoPanPaddingBottomRight: L.point(335, 90),
-      });
+      hitMarker.bindTooltip(() => buildTooltipHtml(facility), TOOLTIP_OPTIONS);
+      hitMarker.bindPopup(() => buildPopupHtml(facility), POPUP_OPTIONS);
 
       hitMarker.on("add", () => {
         applyMarkerA11y(hitMarker, facility, ariaLabel);
@@ -794,6 +879,19 @@
     if (backdrop) {
       backdrop.addEventListener("click", () => setDrawerCollapsed(true));
     }
+
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (backdrop && panel) {
+        const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
+        const isCollapsed = panel.classList.contains("is-collapsed");
+        backdrop.classList.toggle("is-visible", isMobile && !isCollapsed);
+      }
+      if (state.map) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => state.map.invalidateSize(), 150);
+      }
+    });
 
     // Mobile filter drawer toggle
     const mobileFiltersToggle = document.getElementById("mobile-filters-toggle");

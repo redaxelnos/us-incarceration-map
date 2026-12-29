@@ -3,6 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://server.arcgisonline.com https://cdn.jsdelivr.net; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+  />
   <title>US Incarceration Map — Spatial &amp; Statistical Facility Analytics</title>
   <link
     rel="icon"
@@ -22,6 +26,8 @@
   <link
     rel="stylesheet"
     href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+    crossorigin="anonymous"
   />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -178,6 +184,10 @@
               <span>&larr; Protective (Lower Risk)</span>
               <span>Risk Factor &rarr;</span>
             </div>
+            <p class="chart-glossary">
+              <strong>PREA:</strong> Prison Rape Elimination Act &middot;
+              <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State and Federal Adult Correctional Facilities
+            </p>
           </section>
 
           <!-- Key Analytical Findings -->
@@ -310,11 +320,11 @@
       <aside id="map-legend" class="map-legend" aria-label="Map legend">
         <div class="legend-item">
           <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
-          <span>High Stress (Dashed Ring)</span>
+          <span id="legend-high-label">High Stress (Dashed Ring)</span>
         </div>
         <div class="legend-item">
           <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
-          <span>Standard Facility (Solid Ring)</span>
+          <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
         </div>
         <div class="legend-item legend-size">
           <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
@@ -331,7 +341,11 @@
     </main>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+    crossorigin="anonymous"
+  ></script>
   <script src="app.js"></script>
 </body>
 </html>
