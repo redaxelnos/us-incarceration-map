@@ -41,9 +41,7 @@ def verify(root: Path = ROOT) -> None:
     assert re.search(r"preferCanvas\s*:\s*true", app_js), (
         "Missing preferCanvas: true in L.map options"
     )
-    assert not re.search(r"preferCanvas\s*:\s*false", app_js), (
-        "Found preferCanvas: false in app.js"
-    )
+    assert not re.search(r"preferCanvas\s*:\s*false", app_js), "Found preferCanvas: false in app.js"
 
     # 3. Structured JSON facility dataset integrity
     facilities = json.loads(facilities_path.read_text(encoding="utf-8"))
