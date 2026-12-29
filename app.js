@@ -61,6 +61,16 @@
       countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(highCount)} High Stress, ${formatNumber(standardCount)} Standard)`;
     }
 
+    const legendHighEl = document.getElementById("legend-high-label");
+    if (legendHighEl) {
+      legendHighEl.textContent = `High Stress (${formatNumber(highCount)})`;
+    }
+
+    const legendStdEl = document.getElementById("legend-standard-label");
+    if (legendStdEl) {
+      legendStdEl.textContent = `Standard Facility (${formatNumber(standardCount)})`;
+    }
+
     const tierSelect = document.getElementById("filter-tier");
     if (tierSelect) {
       const highOpt = tierSelect.querySelector('option[value="high_stress"]');
@@ -207,14 +217,16 @@
     };
 
     const overlays = {
-      "High Stress / PREA Concern": highStressLayer,
-      "Standard Facility": standardLayer,
+      '<span class="layer-swatch layer-swatch-high" aria-hidden="true"></span> High Stress / PREA Concern':
+        highStressLayer,
+      '<span class="layer-swatch layer-swatch-standard" aria-hidden="true"></span> Standard Facility':
+        standardLayer,
     };
 
     const layerControl = L.control
       .layers(baseLayers, overlays, {
         position: "topright",
-        collapsed: window.innerWidth <= 960,
+        collapsed: true,
         autoZIndex: true,
       })
       .addTo(map);
@@ -244,6 +256,10 @@
     const eyebrowClass = isHigh ? "is-high" : "is-standard";
     const psychText = facility.psychiatric_unit ? "Yes" : "No";
     const psychClass = facility.psychiatric_unit ? "is-positive" : "";
+    const ratePer100 =
+      facility.population > 0
+        ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
+        : "0.00";
 
     return `
       <div class="facility-popup">
@@ -279,13 +295,20 @@
             <div class="popup-tile-value tabular-nums">${Number(facility.max_custody).toFixed(1)}%</div>
           </div>
           <div class="popup-tile popup-tile-wide">
-            <span class="popup-tile-label">PREA Incidents</span>
-            <span class="popup-tile-value is-alert tabular-nums">${formatNumber(facility.prea_incidents)}</span>
+            <span class="popup-tile-label">PREA Abuse Incidents</span>
+            <span class="popup-tile-value is-alert tabular-nums">
+              ${formatNumber(facility.prea_incidents)}
+              <span class="popup-rate">(${escapeHtml(ratePer100)} / 100 inmates)</span>
+            </span>
           </div>
         </div>
         <div class="popup-source-note">
-          <span>Source: BJS CSFCF &amp; PREA</span>
+          <span>Source: BJS Census (CSFCF) &amp; PREA</span>
           <span>${isHigh ? "High Stress Tier" : "Standard Tier"}</span>
+        </div>
+        <div class="popup-glossary">
+          <strong>PREA:</strong> Prison Rape Elimination Act &middot;
+          <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State &amp; Federal Adult Correctional Facilities
         </div>
       </div>
     `;
