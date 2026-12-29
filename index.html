@@ -14,8 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
     
-            <meta name="viewport" content="width=device-width,
-                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <style>
                 #map_b896511cc08d7f5d17d710c1e76cb661 {
                     position: relative;
@@ -55,16 +54,25 @@
     
     
 <style>
-body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
-#narrative-panel { width: 450px; min-width: 450px; height: 100vh; overflow-y: auto; background: #2d3436; border-right: 3px solid #0984e3; padding: 30px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
-#map-container { flex-grow: 1; height: 100vh; position: relative; }
-.folium-map { width: 100% !important; height: 100% !important; position: absolute !important; }
+body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; width: 100vw; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
+#narrative-panel { width: 420px; min-width: 420px; height: 100vh; overflow-y: auto; background: #1a1c1f; border-right: 2px solid #0984e3; padding: 28px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); flex-shrink: 0; }
+#narrative-panel.desktop-collapsed { display: none; }
+.panel-header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.panel-header-row h1 { margin-bottom: 0; }
+#sidebar-collapse-btn { background: #26292e; color: #dfe6e9; border: 1px solid rgba(140, 144, 159, 0.4); border-radius: 6px; width: 32px; height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; padding: 0; }
+#sidebar-collapse-btn:hover { background: #33373e; color: #ffffff; }
+#sidebar-toggle-btn { position: absolute; top: 10px; left: 52px; z-index: 1000; display: none; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 6px; background: rgba(26, 28, 31, 0.92); color: #dfe6e9; border: 1px solid rgba(140, 144, 159, 0.45); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); font-size: 12px; font-weight: 600; cursor: pointer; backdrop-filter: blur(8px); transition: background 0.15s ease; }
+#sidebar-toggle-btn:hover { background: rgba(40, 44, 52, 0.96); color: #ffffff; }
+#sidebar-toggle-btn.visible { display: inline-flex; }
+#sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 1050; }
+#map-container { flex-grow: 1; min-width: 0; height: 100vh; position: relative; }
+.folium-map { width: 100% !important; height: 100% !important; position: absolute !important; inset: 0; }
 h1 { color: #ffffff; font-size: 24px; text-transform: uppercase; margin-top: 0; margin-bottom: 10px; line-height: 1.2; }
-.subtitle { color: #0984e3; font-weight: bold; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 25px; display: block; }
+.subtitle { color: #4d8eff; font-weight: bold; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 22px; display: block; }
 p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
 .highlight { color: #55efc4; font-weight: bold; }
 .highlight-bad { color: #ff7675; font-weight: bold; }
-.chart-container { background: #1e272e; padding: 20px; border-radius: 8px; border: 1px solid #636e72; margin: 30px 0; }
+.chart-container { background: #1e2023; padding: 20px; border-radius: 8px; border: 1px solid rgba(99, 110, 114, 0.5); margin: 26px 0; }
 .chart-title { color: #ffffff; font-size: 13px; text-transform: uppercase; margin-bottom: 15px; font-weight: bold; }
 .bar-row { display: flex; align-items: center; margin-bottom: 12px; font-size: 12px; }
 .bar-label { width: 120px; text-align: right; padding-right: 15px; color: #b2bec3; }
@@ -80,10 +88,74 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
 .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; margin-bottom: 10px; }
 .data-card { background: #2d3436; padding: 8px; border-radius: 5px; border: 1px solid #636e72; }
 .source-tag { font-size: 10px; color: #55efc4; display: block; margin-top: 2px; }
+
+/* Dark Leaflet zoom & reset controls */
+.leaflet-bar { border: 1px solid rgba(140, 144, 159, 0.45) !important; border-radius: 8px !important; overflow: hidden; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important; }
+.leaflet-bar a, .leaflet-bar a:hover { background-color: rgba(26, 28, 31, 0.92) !important; color: #e2e2e6 !important; border-bottom: 1px solid rgba(140, 144, 159, 0.3) !important; width: 34px !important; height: 34px !important; line-height: 34px !important; display: flex !important; align-items: center; justify-content: center; font-size: 18px; text-decoration: none; }
+.leaflet-bar a:hover { background-color: rgba(48, 52, 60, 0.96) !important; color: #ffffff !important; }
+.leaflet-bar a:last-child { border-bottom: none !important; }
+.leaflet-bar a.leaflet-disabled { color: #636e72 !important; background-color: rgba(26, 28, 31, 0.75) !important; }
+.leaflet-reset-control { margin-top: 6px !important; }
+
+/* Dark Layer Control */
+.leaflet-control-layers { background: rgba(26, 28, 31, 0.92) !important; color: #e2e2e6 !important; border: 1px solid rgba(140, 144, 159, 0.45) !important; border-radius: 10px !important; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important; backdrop-filter: blur(8px); padding: 10px 14px !important; font-size: 12px; }
+.leaflet-control-layers-list::before { content: "MAP LAYERS"; display: block; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: #b2bec3; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid rgba(140, 144, 159, 0.25); }
+.leaflet-control-layers-separator { border-top-color: rgba(140, 144, 159, 0.25) !important; margin: 6px 0 !important; }
+.leaflet-control-layers label { display: flex !important; align-items: center; gap: 6px; margin: 5px 0 !important; cursor: pointer; color: #e2e2e6; }
+.leaflet-control-layers label > span { display: inline-flex; align-items: center; gap: 6px; }
+.leaflet-control-layers-selector { margin: 0 !important; accent-color: #4d8eff; cursor: pointer; }
+.layer-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; box-sizing: border-box; }
+.layer-dot-high { background: #ff0000; border: 1.5px solid #ffc107; }
+.layer-dot-standard { background: #0984e3; border: 1.5px solid #ffffff; }
+
+/* Hover Tooltips */
+.leaflet-tooltip.facility-tooltip { background: rgba(26, 28, 31, 0.96); color: #e2e2e6; border: 1px solid rgba(140, 144, 159, 0.55); border-radius: 8px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); font-family: 'Segoe UI', Tahoma, sans-serif; min-width: 190px; max-width: 260px; white-space: normal; }
+.leaflet-tooltip-top.facility-tooltip::before { border-top-color: rgba(26, 28, 31, 0.96); }
+.leaflet-tooltip-bottom.facility-tooltip::before { border-bottom-color: rgba(26, 28, 31, 0.96); }
+.leaflet-tooltip-left.facility-tooltip::before { border-left-color: rgba(26, 28, 31, 0.96); }
+.leaflet-tooltip-right.facility-tooltip::before { border-right-color: rgba(26, 28, 31, 0.96); }
+.tooltip-title { font-size: 12px; font-weight: 700; color: #ffffff; letter-spacing: 0.03em; line-height: 1.3; }
+.tooltip-subtitle { font-size: 11px; color: #b2bec3; margin-top: 2px; }
+.tooltip-metrics { font-size: 11px; font-weight: 600; color: #ff7675; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(140, 144, 159, 0.28); }
+
+/* Bottom-Right Facility Legend */
+.map-legend { background: rgba(26, 28, 31, 0.92); color: #e2e2e6; border: 1px solid rgba(140, 144, 159, 0.45); border-radius: 10px; padding: 12px 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); font-family: 'Segoe UI', Tahoma, sans-serif; width: 235px; line-height: 1.4; }
+.map-legend-title { font-size: 12px; font-weight: 700; color: #ffffff; letter-spacing: 0.04em; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid rgba(140, 144, 159, 0.25); }
+.map-legend-item { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #c2c6d6; margin-bottom: 6px; }
+.map-legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; box-sizing: border-box; }
+.map-legend-dot.high-stress { background: #ff0000; border: 2px solid #ffc107; }
+.map-legend-dot.standard-state { background: #0984e3; border: 2px solid #ffffff; }
+.map-legend-dot.federal { background: #d63031; border: 2px solid #ffffff; }
+.map-legend-size { display: flex; align-items: center; gap: 9px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(140, 144, 159, 0.25); font-size: 11px; color: #9aa0ae; }
+.map-legend-circles { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.map-legend-circle-sm { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #9aa0ae; box-sizing: border-box; }
+.map-legend-circle-lg { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid #9aa0ae; box-sizing: border-box; }
+
+/* Responsive Mobile & Tablet Layout */
+@media (max-width: 900px) {
+    body { display: block; }
+    #narrative-panel { position: fixed; top: 0; left: 0; width: min(88vw, 380px); min-width: 0; height: 100vh; padding: 20px; z-index: 1100; transform: translateX(-100%); transition: transform 0.25s ease; }
+    #narrative-panel.desktop-collapsed { display: block; transform: translateX(-100%); }
+    #narrative-panel.mobile-open { transform: translateX(0); }
+    #sidebar-backdrop.visible { display: block; }
+    #sidebar-toggle-btn { display: inline-flex; }
+    #map-container { width: 100vw; height: 100vh; }
+    .leaflet-control-layers { max-width: 210px; padding: 8px 10px !important; font-size: 11px; }
+    .map-legend { width: 200px; padding: 9px 11px; }
+    .map-legend-item { font-size: 11px; }
+    .leaflet-popup-content { width: 260px !important; }
+    .bar-label { width: 95px; padding-right: 10px; font-size: 11px; }
+}
 </style>
     
+<div id="sidebar-backdrop" aria-hidden="true"></div>
 <div id="narrative-panel">
-    <h1>Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
+    <div class="panel-header-row">
+        <h1>Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
+        <button id="sidebar-collapse-btn" type="button" title="Collapse analysis panel" aria-label="Collapse analysis panel">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+    </div>
     <span class="subtitle">A Live Multivariate Analysis of 437 Verified Facilities</span>
     
     <p>Administrative safety mapping often falls into a trap: estimating missing data to force a map to look complete. This dashboard calculates risk live. By enforcing a strict inner-join across Bureau of Justice Statistics (BJS) censuses and PREA audits, the underlying engine has isolated a pristine dataset of <b>n = 437 fully verified facilities</b>.</p>
@@ -157,9 +229,12 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
 </div>
 <div id="map-container">
-    </div>
-    
-            <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
+    <button id="sidebar-toggle-btn" type="button" title="Show analysis panel" aria-label="Show analysis panel" aria-controls="narrative-panel" aria-expanded="false">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        <span>Analysis</span>
+    </button>
+    <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
+</div>
         
 </body>
 <script>
@@ -172,7 +247,7 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
                     crs: L.CRS.EPSG3857,
                     ...{
   "zoom": 5,
-  "zoomControl": false,
+  "zoomControl": true,
   "preferCanvas": false,
 }
 
@@ -11673,15 +11748,112 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     
     
             feature_group_2e6e021a1b339e0c80d970f7c7d7e555.addTo(map_b896511cc08d7f5d17d710c1e76cb661);
-        
-    
+
+            // Bind hover tooltips across all 498 facility markers
+            (function bindFacilityTooltips() {
+                function toTitleCase(str) {
+                    return str.toLowerCase().replace(/\b\w/g, function(ch) { return ch.toUpperCase(); });
+                }
+                function escapeHtml(str) {
+                    return String(str)
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/"/g, "&quot;");
+                }
+                var groups = [
+                    feature_group_b36348c4620d3236707968383e58151f,
+                    feature_group_2e6e021a1b339e0c80d970f7c7d7e555
+                ];
+                groups.forEach(function(group) {
+                    group.eachLayer(function(layer) {
+                        var popup = layer.getPopup && layer.getPopup();
+                        if (!popup) return;
+                        var content = popup.getContent();
+                        var node = content;
+                        if (typeof content === "string") {
+                            var wrapper = document.createElement("div");
+                            wrapper.innerHTML = content;
+                            node = wrapper;
+                        }
+                        if (!node || !node.querySelector) return;
+
+                        var titleEl = node.querySelector("h3");
+                        var facilityName = titleEl ? titleEl.textContent.trim() : "Facility";
+
+                        var metaEl = node.querySelector(".drawer-header div");
+                        var stateLabel = "";
+                        var jurisdictionLabel = "";
+                        if (metaEl) {
+                            var parts = metaEl.textContent.split("|").map(function(p) { return p.trim(); });
+                            if (parts.length >= 2) {
+                                jurisdictionLabel = toTitleCase(parts[0]);
+                                stateLabel = toTitleCase(parts[1]);
+                            }
+                        }
+
+                        var preaCount = "N/A";
+                        var population = "";
+                        var cards = node.querySelectorAll(".data-card");
+                        cards.forEach(function(card) {
+                            var txt = card.textContent || "";
+                            if (txt.indexOf("PREA Incidents:") !== -1) {
+                                var span = card.querySelector("span");
+                                if (span) preaCount = span.textContent.trim();
+                            } else if (txt.indexOf("Population:") !== -1) {
+                                var match = txt.match(/Population:\s*([\d,]+)/);
+                                if (match) population = match[1];
+                            }
+                        });
+
+                        var subtitleText = stateLabel && jurisdictionLabel
+                            ? (stateLabel + " \u00b7 " + jurisdictionLabel)
+                            : (stateLabel || jurisdictionLabel);
+                        var metricsText = preaCount + " PREA Incidents" + (population ? (" \u00b7 Pop. " + population) : "");
+
+                        var tooltipHtml =
+                            '<div class="tooltip-title">' + escapeHtml(facilityName) + '</div>' +
+                            (subtitleText ? '<div class="tooltip-subtitle">' + escapeHtml(subtitleText) + '</div>' : '') +
+                            '<div class="tooltip-metrics">' + escapeHtml(metricsText) + '</div>';
+
+                        layer.bindTooltip(tooltipHtml, {
+                            sticky: true,
+                            direction: "top",
+                            offset: [0, -8],
+                            className: "facility-tooltip"
+                        });
+                    });
+                });
+            })();
+
+            // Custom Reset View control directly under the zoom buttons
+            var ResetViewControl = L.Control.extend({
+                options: { position: "topleft" },
+                onAdd: function(map) {
+                    var container = L.DomUtil.create("div", "leaflet-bar leaflet-control leaflet-reset-control");
+                    var btn = L.DomUtil.create("a", "leaflet-control-reset-view", container);
+                    btn.href = "#";
+                    btn.title = "Reset map view";
+                    btn.setAttribute("role", "button");
+                    btn.setAttribute("aria-label", "Reset map view");
+                    btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path></svg>';
+                    L.DomEvent.disableClickPropagation(container);
+                    L.DomEvent.on(btn, "click", function(e) {
+                        L.DomEvent.preventDefault(e);
+                        map.setView([39.8283, -98.5795], 5);
+                    });
+                    return container;
+                }
+            });
+            map_b896511cc08d7f5d17d710c1e76cb661.addControl(new ResetViewControl());
+
             var layer_control_67330fe98479ae9599721b7bc2378e73_layers = {
                 base_layers : {
-                    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
+                    "Dark Basemap (CartoDB)" : tile_layer_1922c3ba57c5c3e79f742e638eb51d57,
                 },
                 overlays :  {
-                    "\ud83d\udea8 High Stress / PREA Concern" : feature_group_b36348c4620d3236707968383e58151f,
-                    "\ud83d\udfe2 Standard Facility" : feature_group_2e6e021a1b339e0c80d970f7c7d7e555,
+                    '<span class="layer-dot layer-dot-high"></span> High Stress / PREA Concern' : feature_group_b36348c4620d3236707968383e58151f,
+                    '<span class="layer-dot layer-dot-standard"></span> Standard Facility' : feature_group_2e6e021a1b339e0c80d970f7c7d7e555,
                 },
             };
             let layer_control_67330fe98479ae9599721b7bc2378e73 = L.control.layers(
@@ -11693,6 +11865,98 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
   "autoZIndex": true,
 }
             ).addTo(map_b896511cc08d7f5d17d710c1e76cb661);
+
+            // Bottom-right Facility Legend control
+            var FacilityLegendControl = L.Control.extend({
+                options: { position: "bottomright" },
+                onAdd: function() {
+                    var div = L.DomUtil.create("div", "map-legend leaflet-control");
+                    div.setAttribute("role", "region");
+                    div.setAttribute("aria-label", "Facility map legend");
+                    div.innerHTML =
+                        '<div class="map-legend-title">Facility Legend</div>' +
+                        '<div class="map-legend-item"><span class="map-legend-dot high-stress"></span><span>High Stress / PREA Concern</span></div>' +
+                        '<div class="map-legend-item"><span class="map-legend-dot standard-state"></span><span>Standard State Facility</span></div>' +
+                        '<div class="map-legend-item"><span class="map-legend-dot federal"></span><span>Federal Facility</span></div>' +
+                        '<div class="map-legend-size">' +
+                            '<span class="map-legend-circles" aria-hidden="true">' +
+                                '<span class="map-legend-circle-sm"></span>' +
+                                '<span class="map-legend-circle-lg"></span>' +
+                            '</span>' +
+                            '<span>Circle size: Facility population (4px&ndash;7.5px radius)</span>' +
+                        '</div>';
+                    L.DomEvent.disableClickPropagation(div);
+                    return div;
+                }
+            });
+            map_b896511cc08d7f5d17d710c1e76cb661.addControl(new FacilityLegendControl());
+
+            // Responsive sidebar collapse/expand & map resize handling
+            (function setupSidebarControls() {
+                var panel = document.getElementById("narrative-panel");
+                var collapseBtn = document.getElementById("sidebar-collapse-btn");
+                var toggleBtn = document.getElementById("sidebar-toggle-btn");
+                var backdrop = document.getElementById("sidebar-backdrop");
+                var map = map_b896511cc08d7f5d17d710c1e76cb661;
+
+                function isMobile() {
+                    return window.innerWidth <= 900;
+                }
+
+                function refreshMapSize() {
+                    map.invalidateSize();
+                    setTimeout(function() { map.invalidateSize(); }, 280);
+                }
+
+                function syncToggleVisibility() {
+                    if (isMobile()) {
+                        var open = panel.classList.contains("mobile-open");
+                        toggleBtn.classList.toggle("visible", !open);
+                        toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+                        backdrop.classList.toggle("visible", open);
+                    } else {
+                        panel.classList.remove("mobile-open");
+                        backdrop.classList.remove("visible");
+                        var collapsed = panel.classList.contains("desktop-collapsed");
+                        toggleBtn.classList.toggle("visible", collapsed);
+                        toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+                    }
+                }
+
+                collapseBtn.addEventListener("click", function() {
+                    if (isMobile()) {
+                        panel.classList.remove("mobile-open");
+                    } else {
+                        panel.classList.add("desktop-collapsed");
+                    }
+                    syncToggleVisibility();
+                    refreshMapSize();
+                });
+
+                toggleBtn.addEventListener("click", function() {
+                    if (isMobile()) {
+                        panel.classList.add("mobile-open");
+                    } else {
+                        panel.classList.remove("desktop-collapsed");
+                    }
+                    syncToggleVisibility();
+                    refreshMapSize();
+                });
+
+                backdrop.addEventListener("click", function() {
+                    panel.classList.remove("mobile-open");
+                    syncToggleVisibility();
+                    refreshMapSize();
+                });
+
+                window.addEventListener("resize", function() {
+                    syncToggleVisibility();
+                    refreshMapSize();
+                });
+
+                syncToggleVisibility();
+                refreshMapSize();
+            })();
 
         
 </script>
