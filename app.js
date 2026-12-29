@@ -8,11 +8,70 @@
   const DEFAULT_MAP_ZOOM = 4;
   const PAN_STEP_PX = 160;
   const HIT_TARGET_RADIUS = 12.5;
+  const MAX_COMPARE = 4;
+
+  const STATE_ABBR_MAP = {
+    ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
+    COLORADO: "CO", CONNECTICUT: "CT", DELAWARE: "DE", "DISTRICT OF COLUMBIA": "DC",
+    FLORIDA: "FL", GEORGIA: "GA", HAWAII: "HI", IDAHO: "ID", ILLINOIS: "IL",
+    INDIANA: "IN", IOWA: "IA", KANSAS: "KS", KENTUCKY: "KY", LOUISIANA: "LA",
+    MAINE: "ME", MARYLAND: "MD", MASSACHUSETTS: "MA", MICHIGAN: "MI", MINNESOTA: "MN",
+    MISSISSIPPI: "MS", MISSOURI: "MO", MONTANA: "MT", NEBRASKA: "NE", NEVADA: "NV",
+    "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
+    "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", OHIO: "OH", OKLAHOMA: "OK",
+    OREGON: "OR", PENNSYLVANIA: "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC",
+    "SOUTH DAKOTA": "SD", TENNESSEE: "TN", TEXAS: "TX", UTAH: "UT", VERMONT: "VT",
+    VIRGINIA: "VA", WASHINGTON: "WA", "WEST VIRGINIA": "WV", WISCONSIN: "WI", WYOMING: "WY",
+  };
+
+  const LEGACY_SORT_KEY_MAP = {
+    authority: "jurisdiction",
+    staffPer100: "staff_ratio",
+    psychUnit: "psychiatric_unit",
+    programs: "active_programs",
+    maxCustody: "max_custody",
+    preaIncidents: "prea_incidents",
+  };
+
+  const VALID_SORT_KEYS = new Set([
+    "name",
+    "state",
+    "jurisdiction",
+    "population",
+    "occupancy",
+    "staff_ratio",
+    "psychiatric_unit",
+    "active_programs",
+    "max_custody",
+    "prea_incidents",
+  ]);
+
+  const NUMERIC_SORT_KEYS = new Set([
+    "population",
+    "occupancy",
+    "staff_ratio",
+    "active_programs",
+    "max_custody",
+    "prea_incidents",
+  ]);
+
+  const LINK_ICON_SVG =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>' +
+    '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>' +
+    "</svg>";
+
+  const CHECK_ICON_SVG =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<polyline points="20 6 9 17 4 12"></polyline>' +
+    "</svg>";
 
   const state = {
     facilities: [],
     facilityIndex: [],
     filtered: [],
+    facilityById: new Map(),
+    markerById: new Map(),
     manifest: null,
     map: null,
     hitSvgRenderer: null,
@@ -22,6 +81,11 @@
     markerMap: new Map(),
     lastTriggerEl: null,
     shouldFocusPopup: false,
+    sortKey: "prea_incidents",
+    sortDir: "desc",
+    activeFacilityId: null,
+    compareIds: [],
+    drawerOpen: true,
     autocompleteResults: [],
     autocompleteActiveIndex: -1,
     filters: {
@@ -43,6 +107,50 @@
     window.setTimeout(() => {
       region.textContent = message;
     }, 20);
+  function slugify(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+
+  function getStateAbbr(stateName) {
+    const upper = String(stateName || "").trim().toUpperCase();
+    return STATE_ABBR_MAP[upper] || upper.slice(0, 2);
+  }
+
+  function formatTitleCase(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/\b([a-z])/g, (m, ch) => ch.toUpperCase());
+  }
+
+  function formatFixed1(num) {
+    return Number(num).toFixed(1);
+  }
+
+  function enrichFacilities(rawFacilities) {
+    const seenIds = new Set();
+    state.facilityById.clear();
+    return rawFacilities.map((raw, idx) => {
+      const stateAbbr = getStateAbbr(raw.state);
+      const baseId = slugify(`${raw.name}-${stateAbbr}`) || `facility-${idx}`;
+      let id = baseId;
+      let suffix = 2;
+      while (seenIds.has(id)) {
+        id = `${baseId}-${suffix}`;
+        suffix += 1;
+      }
+      seenIds.add(id);
+
+      const enriched = Object.assign({}, raw, {
+        id,
+        idx,
+        stateAbbr,
+      });
+      state.facilityById.set(id, enriched);
+      return enriched;
+    });
   }
 
   function escapeHtml(value) {
@@ -708,6 +816,8 @@
     maxWidth: 340,
     autoPanPaddingTopLeft: L.point(24, 150),
     autoPanPaddingBottomRight: L.point(140, 140),
+    autoPanPaddingTopLeft: [24, 148],
+    autoPanPaddingBottomRight: [24, 20],
   };
 
   function buildUniqueMarkerLabel(facility, labelCounts) {
@@ -758,6 +868,7 @@
     state.markerMap.clear();
 
     const labelCounts = new Map();
+    state.markerById.clear();
 
     state.facilityIndex = facilities.map((facility) => {
       const isHigh = facility.risk_tier === "high_stress";
@@ -832,6 +943,314 @@
 
     if (window.innerWidth <= MOBILE_BREAKPOINT) {
       setDrawerCollapsed(true);
+      marker.on("click", () => {
+        selectFacility(facility.id, {
+          panMap: false,
+          openPopup: false,
+          scrollRow: true,
+          syncUrl: true,
+        });
+      });
+
+      if (isHigh) {
+        marker.addTo(state.highStressLayer);
+      } else {
+        marker.addTo(state.standardLayer);
+      }
+      state.markerById.set(facility.id, marker);
+    }
+  }
+
+  function getSortedFacilities(sourceList) {
+    const list = sourceList || state.filtered;
+    const key = state.sortKey;
+    const mult = state.sortDir === "asc" ? 1 : -1;
+
+    return list.slice().sort((a, b) => {
+      let cmp = 0;
+      if (key === "psychiatric_unit") {
+        cmp = (a.psychiatric_unit ? 1 : 0) - (b.psychiatric_unit ? 1 : 0);
+      } else if (NUMERIC_SORT_KEYS.has(key)) {
+        cmp = Number(a[key]) - Number(b[key]);
+      } else {
+        cmp = String(a[key]).localeCompare(String(b[key]));
+      }
+      if (cmp !== 0) return cmp * mult;
+      if (a.population !== b.population) return b.population - a.population;
+      return a.idx - b.idx;
+    });
+  }
+
+  function updateSortHeaders() {
+    const headerCells = document.querySelectorAll("#facility-table thead th.sortable");
+    headerCells.forEach((th) => {
+      const key = th.getAttribute("data-sort");
+      const arrow = th.querySelector(".sort-arrow");
+      if (!arrow) return;
+      if (key === state.sortKey) {
+        th.classList.add("sort-active");
+        th.setAttribute("aria-sort", state.sortDir === "asc" ? "ascending" : "descending");
+        arrow.textContent = state.sortDir === "asc" ? "\u25b2" : "\u25bc";
+      } else {
+        th.classList.remove("sort-active");
+        th.removeAttribute("aria-sort");
+        arrow.textContent = "\u2195";
+      }
+    });
+  }
+
+  function buildShareUrl(overrideFacilityId) {
+    const params = new URLSearchParams();
+    const facId = overrideFacilityId !== undefined ? overrideFacilityId : state.activeFacilityId;
+    if (facId) params.set("facility", facId);
+    if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    params.set("sort", state.sortKey);
+    params.set("dir", state.sortDir);
+    params.set("drawer", state.drawerOpen ? "open" : "closed");
+    const base = window.location.href.split("?")[0].split("#")[0];
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
+
+  function syncUrlState() {
+    const params = new URLSearchParams();
+    if (state.activeFacilityId) params.set("facility", state.activeFacilityId);
+    if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    params.set("sort", state.sortKey);
+    params.set("dir", state.sortDir);
+    params.set("drawer", state.drawerOpen ? "open" : "closed");
+    const nextRelative = `${window.location.pathname}?${params.toString()}`;
+    try {
+      window.history.replaceState(null, "", nextRelative);
+    } catch (err) {
+      // Graceful no-op on restrictive origins
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+    } catch (e) {
+      // Ignore copy fallback errors
+    }
+    document.body.removeChild(ta);
+  }
+
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function flashCopiedFeedback(btnEl, labelEl, originalContent) {
+    btnEl.classList.add("copied");
+    if (labelEl) {
+      labelEl.textContent = "Copied";
+    } else {
+      btnEl.innerHTML = `${CHECK_ICON_SVG} Copied`;
+    }
+    window.clearTimeout(btnEl._copyTimer);
+    btnEl._copyTimer = window.setTimeout(() => {
+      btnEl.classList.remove("copied");
+      if (labelEl) {
+        labelEl.textContent = originalContent;
+      } else {
+        btnEl.innerHTML = originalContent;
+      }
+    }, 1600);
+  }
+
+  function renderTable() {
+    const tbodyEl = document.getElementById("facility-tbody");
+    const rowCountEl = document.getElementById("drawer-row-count");
+    const exportAllCountEl = document.getElementById("export-all-count");
+    const exportAllBtn = document.getElementById("export-all-csv-btn");
+    if (!tbodyEl) return;
+
+    const sorted = getSortedFacilities(state.filtered);
+    const compareSet = new Set(state.compareIds);
+    const atLimit = state.compareIds.length >= MAX_COMPARE;
+
+    if (sorted.length === 0) {
+      tbodyEl.innerHTML =
+        '<tr><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
+    } else {
+      const rowsHtml = new Array(sorted.length);
+      for (let i = 0; i < sorted.length; i++) {
+        const f = sorted[i];
+        const isChecked = compareSet.has(f.id);
+        const isDisabled = !isChecked && atLimit;
+        const isActive = f.id === state.activeFacilityId;
+        const preaClass = f.prea_incidents >= 12 ? " cell-prea-high" : "";
+        const psychClass = f.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
+        const checkboxTitle = isDisabled
+          ? "Maximum 4 facilities can be compared"
+          : isChecked
+          ? "Remove from comparison"
+          : "Add to comparison";
+
+        rowsHtml[i] =
+          `<tr data-id="${escapeHtml(f.id)}"${isActive ? ' class="active-row"' : ""}>` +
+          `<td class="col-check"><input type="checkbox" class="compare-checkbox" data-id="${escapeHtml(f.id)}" aria-label="Compare ${escapeHtml(formatTitleCase(f.name))}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
+          `<td class="cell-facility">${escapeHtml(formatTitleCase(f.name))}</td>` +
+          `<td class="cell-muted" title="${escapeHtml(formatTitleCase(f.state))}">${escapeHtml(f.stateAbbr)}</td>` +
+          `<td class="cell-muted">${escapeHtml(formatTitleCase(f.jurisdiction))}</td>` +
+          `<td class="num">${formatNumber(f.population)}</td>` +
+          `<td class="num">${formatFixed1(f.occupancy)}%</td>` +
+          `<td class="num">${formatFixed1(f.staff_ratio)}</td>` +
+          `<td class="${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</td>` +
+          `<td class="num">${formatNumber(f.active_programs)}</td>` +
+          `<td class="num">${formatFixed1(f.max_custody)}%</td>` +
+          `<td class="num${preaClass}">${formatNumber(f.prea_incidents)}</td>` +
+          `<td class="col-action"><button type="button" class="row-copy-btn" data-id="${escapeHtml(f.id)}" title="Copy direct link to this facility" aria-label="Copy link to ${escapeHtml(formatTitleCase(f.name))}">${LINK_ICON_SVG}</button></td>` +
+          "</tr>";
+      }
+      tbodyEl.innerHTML = rowsHtml.join("");
+    }
+
+    if (rowCountEl) {
+      if (state.filtered.length === state.facilities.length) {
+        rowCountEl.textContent = `${formatNumber(state.facilities.length)} Verified Facilities`;
+      } else {
+        rowCountEl.textContent = `${formatNumber(state.filtered.length)} / ${formatNumber(state.facilities.length)} Verified Facilities`;
+      }
+    }
+
+    if (exportAllCountEl) {
+      exportAllCountEl.textContent = `${formatNumber(sorted.length)} ${sorted.length === 1 ? "row" : "rows"}`;
+    }
+    if (exportAllBtn) {
+      exportAllBtn.disabled = sorted.length === 0;
+    }
+
+    updateSortHeaders();
+  }
+
+  function renderCompareTray() {
+    const compareTrayEl = document.getElementById("compare-tray");
+    const compareTrayTitleEl = document.getElementById("compare-tray-title");
+    const compareCardsGridEl = document.getElementById("compare-cards-grid");
+    const drawerCompareBadgeEl = document.getElementById("drawer-compare-badge");
+    const exportComparedCountEl = document.getElementById("export-compared-count");
+    const exportComparedBtn = document.getElementById("export-compared-csv-btn");
+
+    const count = state.compareIds.length;
+    if (exportComparedCountEl) {
+      exportComparedCountEl.textContent = `${count} ${count === 1 ? "row" : "rows"}`;
+    }
+    if (exportComparedBtn) {
+      exportComparedBtn.disabled = count === 0;
+    }
+
+    if (drawerCompareBadgeEl) {
+      if (count > 0) {
+        drawerCompareBadgeEl.textContent = `Compare (${count})`;
+        drawerCompareBadgeEl.classList.remove("is-hidden");
+      } else {
+        drawerCompareBadgeEl.classList.add("is-hidden");
+      }
+    }
+
+    if (!compareTrayEl || !compareCardsGridEl) return;
+
+    if (count === 0) {
+      compareTrayEl.classList.remove("visible");
+      compareCardsGridEl.innerHTML = "";
+      return;
+    }
+
+    compareTrayEl.classList.add("visible");
+    if (compareTrayTitleEl) {
+      compareTrayTitleEl.textContent = `COMPARE (${count} / ${MAX_COMPARE})`;
+    }
+    compareCardsGridEl.style.gridTemplateColumns = `repeat(${count}, minmax(195px, 1fr))`;
+
+    compareCardsGridEl.innerHTML = state.compareIds
+      .map((id) => {
+        const f = state.facilityById.get(id);
+        if (!f) return "";
+        const preaClass = f.prea_incidents >= 12 ? " prea-high" : "";
+        const psychClass = f.psychiatric_unit ? " psych-yes" : "";
+        return (
+          `<div class="compare-card" data-id="${escapeHtml(f.id)}">` +
+          '<div class="compare-card-top">' +
+          "<div>" +
+          `<div class="compare-card-name" data-focus-id="${escapeHtml(f.id)}" title="Center map on facility">${escapeHtml(formatTitleCase(f.name))}</div>` +
+          `<div class="compare-card-sub">${escapeHtml(formatTitleCase(f.jurisdiction))} &middot; ${escapeHtml(f.stateAbbr)}</div>` +
+          "</div>" +
+          `<button type="button" class="compare-remove-btn" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
+          "</div>" +
+          '<div class="compare-metrics-grid">' +
+          `<div class="compare-metric"><span class="compare-metric-label">Pop</span><span class="compare-metric-val">${formatNumber(f.population)}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Occ</span><span class="compare-metric-val">${formatFixed1(f.occupancy)}%</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Staff/100</span><span class="compare-metric-val">${formatFixed1(f.staff_ratio)}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">PREA</span><span class="compare-metric-val${preaClass}">${formatNumber(f.prea_incidents)}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Psych</span><span class="compare-metric-val${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Programs</span><span class="compare-metric-val">${formatNumber(f.active_programs)}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Max Cust</span><span class="compare-metric-val">${formatFixed1(f.max_custody)}%</span></div>` +
+          "</div>" +
+          "</div>"
+        );
+      })
+      .join("");
+  }
+
+  function selectFacility(id, options) {
+    const opts = Object.assign(
+      { panMap: true, openPopup: true, scrollRow: false, syncUrl: true },
+      options
+    );
+    const f = state.facilityById.get(id);
+    if (!f) return;
+
+    state.activeFacilityId = id;
+
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (tbodyEl) {
+      const prevActive = tbodyEl.querySelector("tr.active-row");
+      if (prevActive) prevActive.classList.remove("active-row");
+      const nextActive = tbodyEl.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+      if (nextActive) {
+        nextActive.classList.add("active-row");
+        if (opts.scrollRow && state.drawerOpen) {
+          nextActive.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      }
+    }
+
+    const marker = state.markerById.get(id);
+    if (marker && state.map) {
+      const targetGroup =
+        f.risk_tier === "high_stress" ? state.highStressLayer : state.standardLayer;
+      if ((opts.panMap || opts.openPopup) && !state.map.hasLayer(targetGroup)) {
+        targetGroup.addTo(state.map);
+      }
+      if (opts.panMap) {
+        const targetZoom = Math.max(state.map.getZoom(), 6);
+        state.map.setView([f.latitude, f.longitude], targetZoom, { animate: false });
+        if (opts.openPopup) {
+          const pt = state.map.project([f.latitude, f.longitude], targetZoom);
+          const mapHeight = state.map.getSize().y;
+          const filterBar = document.querySelector(".filter-bar");
+          const topClearance = filterBar ? filterBar.getBoundingClientRect().height + 24 : 24;
+          const desiredMarkerY = Math.min(mapHeight - 44, Math.max(mapHeight * 0.72, topClearance + 290));
+          const offsetY = desiredMarkerY - mapHeight / 2;
+          const offsetPt = L.point(pt.x, pt.y - Math.round(offsetY));
+          const targetLatLng = state.map.unproject(offsetPt, targetZoom);
+          state.map.setView(targetLatLng, targetZoom, { animate: false });
+        }
+      }
+      if (opts.openPopup) {
+        marker.openPopup();
+      }
       const layerGroup = isHigh ? state.highStressLayer : state.standardLayer;
       return {
         facility,
@@ -912,6 +1331,49 @@
     }
 
     listEl.appendChild(fragment);
+    if (opts.syncUrl) {
+      syncUrlState();
+    }
+  }
+
+  function toggleCompare(id, checked) {
+    if (!state.facilityById.has(id)) return;
+    const idx = state.compareIds.indexOf(id);
+    if (checked) {
+      if (idx === -1 && state.compareIds.length < MAX_COMPARE) {
+        state.compareIds.push(id);
+      }
+    } else if (idx !== -1) {
+      state.compareIds.splice(idx, 1);
+    }
+    renderCompareTray();
+    renderTable();
+    syncUrlState();
+  }
+
+  function setFacilityDrawerOpen(open, syncUrl) {
+    const drawerEl = document.getElementById("facility-drawer");
+    const toggleBtn = document.getElementById("facility-drawer-toggle-btn");
+    state.drawerOpen = Boolean(open);
+    if (drawerEl) {
+      drawerEl.classList.toggle("collapsed", !state.drawerOpen);
+    }
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", state.drawerOpen ? "true" : "false");
+    }
+    if (state.map) {
+      window.setTimeout(() => state.map.invalidateSize({ animate: false }), 240);
+    }
+    if (syncUrl !== false) {
+      syncUrlState();
+    }
+  }
+
+  function closeExportMenu() {
+    const exportCsvMenu = document.getElementById("export-csv-menu");
+    const drawerExportBtn = document.getElementById("drawer-export-csv-btn");
+    if (exportCsvMenu) exportCsvMenu.classList.remove("open");
+    if (drawerExportBtn) drawerExportBtn.setAttribute("aria-expanded", "false");
   }
 
   function applyFilters() {
@@ -937,6 +1399,8 @@
         const matchState = f.state.toLowerCase().includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
         if (!matchName && !matchState && !matchJur) return false;
+        const matchAbbr = f.stateAbbr.toLowerCase() === query;
+        if (!matchName && !matchState && !matchAbbr) return false;
         if (!entry.nameLower.includes(query) && !entry.stateLower.includes(query)) {
           match = false;
         }
@@ -969,6 +1433,7 @@
     state.filtered = filtered;
     renderMarkers(filtered);
     renderFacilityDirectory(filtered);
+    renderTable();
 
     const badge = document.getElementById("visible-count-badge");
     if (badge) {
@@ -1152,42 +1617,73 @@
     return str;
   }
 
-  function exportFilteredCsv() {
-    if (!state.filtered.length) return;
-
+  function generateCsv(rows) {
     const headers = [
-      "name",
-      "jurisdiction",
-      "state",
-      "latitude",
-      "longitude",
-      "population",
-      "occupancy",
-      "staff_ratio",
-      "psychiatric_unit",
-      "active_programs",
-      "max_custody",
-      "prea_incidents",
-      "risk_tier",
+      "Facility",
+      "State",
+      "State Abbr",
+      "Authority",
+      "Population",
+      "Occupancy (%)",
+      "Staff per 100",
+      "Psych Unit",
+      "Work & Rehab Programs Active",
+      "Max Custody (%)",
+      "PREA Incidents",
+      "Latitude",
+      "Longitude",
+      "Risk Layer",
+      "Source",
     ];
 
-    const lines = [headers.join(",")];
-    for (const row of state.filtered) {
-      lines.push(headers.map((h) => csvEscape(row[h])).join(","));
+    const lines = [headers.map(csvEscape).join(",")];
+    for (const f of rows) {
+      lines.push(
+        [
+          f.name,
+          f.state,
+          f.stateAbbr,
+          f.jurisdiction,
+          f.population,
+          formatFixed1(f.occupancy),
+          formatFixed1(f.staff_ratio),
+          f.psychiatric_unit ? "Yes" : "No",
+          f.active_programs,
+          formatFixed1(f.max_custody),
+          f.prea_incidents,
+          f.latitude,
+          f.longitude,
+          f.risk_tier === "high_stress" ? "High Stress / PREA Concern" : "Standard Facility",
+          "BJS CSFCF",
+        ]
+          .map(csvEscape)
+          .join(",")
+      );
     }
 
-    const csvContent = lines.join("\r\n") + "\r\n";
+    return "\uFEFF" + lines.join("\r\n") + "\r\n";
+  }
+
+  function downloadCsv(rows, filename) {
+    if (!rows.length) return;
+    const csvContent = generateCsv(rows);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
 
     const link = document.createElement("a");
     link.href = url;
-    link.download = `us-incarceration-facilities-${state.filtered.length}.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportFilteredCsv() {
+    const sorted = getSortedFacilities(state.filtered);
+    if (!sorted.length) return;
+    downloadCsv(sorted, `us-incarceration-facilities-${sorted.length}.csv`);
   }
 
   function setDrawerCollapsed(collapsed) {
@@ -1540,6 +2036,226 @@
     if (exportBtn) {
       exportBtn.addEventListener("click", exportFilteredCsv);
     }
+
+    // Bottom facility drawer controls
+    const facilityDrawerToggleBtn = document.getElementById("facility-drawer-toggle-btn");
+    const toolbarCopyLinkBtn = document.getElementById("toolbar-copy-link-btn");
+    const compareCopyLinkBtn = document.getElementById("compare-copy-link-btn");
+    const compareClearBtn = document.getElementById("compare-clear-btn");
+    const drawerExportCsvBtn = document.getElementById("drawer-export-csv-btn");
+    const exportCsvMenu = document.getElementById("export-csv-menu");
+    const exportAllCsvBtn = document.getElementById("export-all-csv-btn");
+    const exportComparedCsvBtn = document.getElementById("export-compared-csv-btn");
+    const tbodyEl = document.getElementById("facility-tbody");
+    const compareCardsGridEl = document.getElementById("compare-cards-grid");
+
+    if (facilityDrawerToggleBtn) {
+      facilityDrawerToggleBtn.addEventListener("click", () => {
+        setFacilityDrawerOpen(!state.drawerOpen, true);
+      });
+    }
+
+    document.querySelectorAll("#facility-table thead th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort");
+        if (!VALID_SORT_KEYS.has(key)) return;
+        if (state.sortKey === key) {
+          state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+        } else {
+          state.sortKey = key;
+          state.sortDir = NUMERIC_SORT_KEYS.has(key) ? "desc" : "asc";
+        }
+        renderTable();
+        syncUrlState();
+      });
+    });
+
+    if (tbodyEl) {
+      tbodyEl.addEventListener("click", (e) => {
+        const copyBtn = e.target.closest(".row-copy-btn");
+        if (copyBtn) {
+          e.stopPropagation();
+          const fid = copyBtn.getAttribute("data-id");
+          const shareUrl = buildShareUrl(fid);
+          copyTextToClipboard(shareUrl).then(() => {
+            flashCopiedFeedback(copyBtn, null, LINK_ICON_SVG);
+          });
+          return;
+        }
+        if (e.target.closest(".col-check")) {
+          return;
+        }
+        const row = e.target.closest("tr[data-id]");
+        if (row) {
+          selectFacility(row.getAttribute("data-id"), {
+            panMap: true,
+            openPopup: true,
+            scrollRow: false,
+            syncUrl: true,
+          });
+        }
+      });
+
+      tbodyEl.addEventListener("change", (e) => {
+        if (e.target.classList.contains("compare-checkbox")) {
+          const fid = e.target.getAttribute("data-id");
+          toggleCompare(fid, e.target.checked);
+        }
+      });
+    }
+
+    if (compareCardsGridEl) {
+      compareCardsGridEl.addEventListener("click", (e) => {
+        const removeBtn = e.target.closest(".compare-remove-btn");
+        if (removeBtn) {
+          toggleCompare(removeBtn.getAttribute("data-remove-id"), false);
+          return;
+        }
+        const nameEl = e.target.closest("[data-focus-id]");
+        if (nameEl) {
+          selectFacility(nameEl.getAttribute("data-focus-id"), {
+            panMap: true,
+            openPopup: true,
+            scrollRow: true,
+            syncUrl: true,
+          });
+        }
+      });
+    }
+
+    if (compareClearBtn) {
+      compareClearBtn.addEventListener("click", () => {
+        state.compareIds = [];
+        renderCompareTray();
+        renderTable();
+        syncUrlState();
+      });
+    }
+
+    if (toolbarCopyLinkBtn) {
+      toolbarCopyLinkBtn.addEventListener("click", () => {
+        const shareUrl = buildShareUrl();
+        const label = toolbarCopyLinkBtn.querySelector("span");
+        copyTextToClipboard(shareUrl).then(() => {
+          flashCopiedFeedback(toolbarCopyLinkBtn, label, "Copy Link");
+        });
+      });
+    }
+
+    if (compareCopyLinkBtn) {
+      compareCopyLinkBtn.addEventListener("click", () => {
+        const shareUrl = buildShareUrl();
+        const label = compareCopyLinkBtn.querySelector("span");
+        copyTextToClipboard(shareUrl).then(() => {
+          flashCopiedFeedback(compareCopyLinkBtn, label, "Copy Link");
+        });
+      });
+    }
+
+    if (drawerExportCsvBtn && exportCsvMenu) {
+      drawerExportCsvBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = exportCsvMenu.classList.toggle("open");
+        drawerExportCsvBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      });
+    }
+
+    if (exportAllCsvBtn) {
+      exportAllCsvBtn.addEventListener("click", () => {
+        closeExportMenu();
+        exportFilteredCsv();
+      });
+    }
+
+    if (exportComparedCsvBtn) {
+      exportComparedCsvBtn.addEventListener("click", () => {
+        if (state.compareIds.length === 0) return;
+        closeExportMenu();
+        const comparedRows = state.compareIds
+          .map((id) => state.facilityById.get(id))
+          .filter(Boolean);
+        downloadCsv(
+          comparedRows,
+          `us-incarceration-facilities-compared-${comparedRows.length}.csv`
+        );
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".export-menu-wrap")) {
+        closeExportMenu();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeExportMenu();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (state.map) {
+        state.map.invalidateSize({ animate: false });
+      }
+    });
+  }
+
+  function restoreFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+
+    const rawSort = params.get("sort");
+    const mappedSort = rawSort ? LEGACY_SORT_KEY_MAP[rawSort] || rawSort : null;
+    if (mappedSort && VALID_SORT_KEYS.has(mappedSort)) {
+      state.sortKey = mappedSort;
+    }
+
+    const dirParam = params.get("dir");
+    if (dirParam === "asc" || dirParam === "desc") {
+      state.sortDir = dirParam;
+    }
+
+    const compareParam = params.get("compare");
+    if (compareParam) {
+      const seen = new Set();
+      compareParam.split(",").forEach((rawId) => {
+        const id = rawId.trim();
+        if (
+          id &&
+          !seen.has(id) &&
+          state.facilityById.has(id) &&
+          state.compareIds.length < MAX_COMPARE
+        ) {
+          seen.add(id);
+          state.compareIds.push(id);
+        }
+      });
+    }
+
+    const drawerParam = params.get("drawer");
+    if (drawerParam === "closed") {
+      state.drawerOpen = false;
+    } else if (drawerParam === "open" || state.compareIds.length > 0) {
+      state.drawerOpen = true;
+    } else if (window.innerWidth <= MOBILE_BREAKPOINT) {
+      state.drawerOpen = false;
+    }
+
+    setFacilityDrawerOpen(state.drawerOpen, false);
+    renderCompareTray();
+    renderTable();
+
+    const facilityParam = params.get("facility");
+    if (facilityParam && state.facilityById.has(facilityParam)) {
+      window.setTimeout(() => {
+        if (state.map) state.map.invalidateSize({ animate: false });
+        selectFacility(facilityParam, {
+          panMap: true,
+          openPopup: true,
+          scrollRow: true,
+          syncUrl: false,
+        });
+      }, 80);
+    }
   }
 
   async function bootstrap() {
@@ -1564,13 +2280,24 @@
         manifestRes.json(),
       ]);
 
-      state.facilities = facilities;
+      state.facilities = enrichFacilities(facilities);
       state.manifest = manifest;
 
       renderManifest(manifest);
       populateStateFilter(facilities);
       buildFacilityIndex(facilities);
       applyFilters();
+      restoreFromUrl();
+
+      window.__US_INCARCERATION_APP__ = {
+        facilities: state.facilities,
+        map: state.map,
+        getState: () =>
+          Object.assign({}, state, {
+            compareIds: state.compareIds.slice(),
+          }),
+        generateCsv,
+      };
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
       showError("Unable to load facility dataset. Ensure this page is served over HTTP.");

@@ -225,9 +225,65 @@
 
     <!-- Main Interactive Map Workspace -->
     <main id="map-workspace" class="map-workspace">
-      <!-- Leaflet Map Container -->
-      <div id="map-container" class="map-container" role="region" aria-label="Interactive US correctional facilities map"></div>
+      <div id="map-stage" class="map-stage">
+        <!-- Leaflet Map Container -->
+        <div id="map-container" class="map-container" role="region" aria-label="Interactive US correctional facilities map"></div>
 
+        <!-- Floating Top-Left Search, Filter & Export Toolbar -->
+        <section class="filter-bar" aria-label="Search and filter facilities">
+          <div class="filter-primary-row">
+            <button
+              id="mobile-drawer-open"
+              class="icon-btn mobile-only"
+              type="button"
+              aria-label="Open analytical drawer"
+              title="Open narrative &amp; methodology"
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+
+            <div class="search-field">
+              <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                id="search-input"
+                type="search"
+                placeholder="Search facility or state..."
+                aria-label="Search facility or state"
+                autocomplete="off"
+              />
+            </div>
+
+            <button
+              id="mobile-filters-toggle"
+              class="secondary-btn mobile-only"
+              type="button"
+              aria-expanded="false"
+              aria-controls="filter-controls-group"
+            >
+              <span>Filters</span>
+            </button>
+          </div>
+
+          <div id="filter-controls-group" class="filter-controls-group">
+            <select id="filter-tier" class="filter-select" aria-label="Risk Tier">
+              <option value="all">Risk Tier: All</option>
+              <option value="high_stress">High Stress</option>
+              <option value="standard">Standard</option>
+            </select>
+
+            <select id="filter-jurisdiction" class="filter-select" aria-label="Jurisdiction">
+              <option value="all">Jurisdiction: All</option>
+              <option value="STATE">State</option>
+              <option value="FEDERAL">Federal</option>
+              <option value="COUNTY">County</option>
+            </select>
       <!-- Floating Top-Left Search, Filter & Export Toolbar -->
       <section id="facility-filter-bar" class="filter-bar" aria-label="Search and filter facilities">
         <div class="filter-primary-row">
@@ -309,19 +365,26 @@
             <option value="standard">Standard</option>
           </select>
 
-          <select id="filter-jurisdiction" class="filter-select" aria-label="Jurisdiction">
-            <option value="all">Jurisdiction: All</option>
-            <option value="STATE">State</option>
-            <option value="FEDERAL">Federal</option>
-            <option value="COUNTY">County</option>
-          </select>
+            <select id="filter-psych" class="filter-select" aria-label="Psych Unit">
+              <option value="all">Psych Unit: All</option>
+              <option value="yes">Psych Unit: Yes</option>
+              <option value="no">Psych Unit: No</option>
+            </select>
 
-          <select id="filter-psych" class="filter-select" aria-label="Psych Unit">
-            <option value="all">Psych Unit: All</option>
-            <option value="yes">Psych Unit: Yes</option>
-            <option value="no">Psych Unit: No</option>
-          </select>
+            <select id="filter-prea" class="filter-select" aria-label="Minimum PREA Incidents">
+              <option value="0">Min PREA: Any</option>
+              <option value="12">PREA &ge; 12</option>
+              <option value="24">PREA &ge; 24</option>
+              <option value="36">PREA &ge; 36</option>
+            </select>
 
+            <span id="visible-count-badge" class="count-badge tabular-nums" aria-live="polite">
+              0 / 0
+            </span>
+
+            <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
+              Reset
+            </button>
           <select id="filter-occupancy" class="filter-select" aria-label="Minimum Occupancy">
             <option value="0">Occupancy: Any</option>
             <option value="75">Occupancy &ge; 75%</option>
@@ -357,17 +420,53 @@
             <span>Fit results</span>
           </button>
 
-          <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
-            Reset
-          </button>
+            <button id="export-csv-btn" class="primary-btn" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </section>
 
-          <button id="export-csv-btn" class="primary-btn" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
+        <!-- Bottom-Left Compact Map Legend -->
+        <aside id="map-legend" class="map-legend" aria-label="Map legend">
+          <div class="legend-item">
+            <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
+            <span id="legend-high-label">High Stress</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
+            <span id="legend-standard-label">Standard Facility</span>
+          </div>
+          <div class="legend-item legend-size">
+            <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
+            <span class="legend-ring legend-ring-lg" aria-hidden="true"></span>
+            <span>Circle size = Population</span>
+          </div>
+        </aside>
+
+        <!-- Error Banner (hidden unless data fetch fails) -->
+        <div id="status-banner" class="status-banner is-hidden" role="alert"></div>
+      </div>
+
+      <!-- Collapsible Bottom Facility Data Drawer -->
+      <section id="facility-drawer" class="facility-drawer" aria-label="Verified facilities data table">
+        <div class="facility-drawer-toolbar">
+          <button
+            type="button"
+            id="facility-drawer-toggle-btn"
+            class="facility-drawer-toggle-btn"
+            aria-expanded="true"
+            aria-controls="facility-drawer-body"
+          >
+            <svg class="facility-drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-            <span>Export CSV</span>
+            <span id="drawer-row-count" class="tabular-nums">498 Verified Facilities</span>
+            <span id="drawer-compare-badge" class="drawer-count-pill is-hidden"></span>
           </button>
         </div>
 
@@ -391,11 +490,96 @@
           <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
           <span class="legend-ring legend-ring-lg" aria-hidden="true"></span>
           <span>Circle size = Population</span>
+          <div class="facility-drawer-actions">
+            <button type="button" id="toolbar-copy-link-btn" class="drawer-btn" title="Copy shareable link to current view">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <span>Copy Link</span>
+            </button>
+
+            <div class="export-menu-wrap">
+              <button
+                type="button"
+                id="drawer-export-csv-btn"
+                class="drawer-btn drawer-btn-primary"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="export-csv-menu"
+              >
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Export CSV</span>
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+
+              <div id="export-csv-menu" class="export-menu" role="menu">
+                <button type="button" id="export-all-csv-btn" class="export-menu-item" role="menuitem">
+                  <span>Export Visible Facilities</span>
+                  <span id="export-all-count" class="export-menu-meta tabular-nums">498 rows</span>
+                </button>
+                <button type="button" id="export-compared-csv-btn" class="export-menu-item" role="menuitem" disabled>
+                  <span>Export Compared Only</span>
+                  <span id="export-compared-count" class="export-menu-meta tabular-nums">0 rows</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </aside>
 
       <!-- Screen Reader Live Region for Map Actions -->
       <div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+        <div id="facility-drawer-body" class="facility-drawer-body">
+          <!-- Side-by-Side Comparison Tray -->
+          <div id="compare-tray" class="compare-tray" aria-label="Side-by-side facility comparison">
+            <div class="compare-tray-header">
+              <span id="compare-tray-title" class="compare-tray-title">COMPARE (0 / 4)</span>
+              <div class="compare-tray-actions">
+                <button type="button" id="compare-copy-link-btn" class="drawer-btn drawer-btn-subtle" title="Copy link to active comparison">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                  </svg>
+                  <span>Copy Link</span>
+                </button>
+                <button type="button" id="compare-clear-btn" class="drawer-btn drawer-btn-subtle">
+                  <span>Clear</span>
+                </button>
+              </div>
+            </div>
+            <div id="compare-cards-grid" class="compare-cards-grid"></div>
+          </div>
+
+          <!-- Sortable Facilities Table -->
+          <div class="drawer-table-wrap">
+            <table class="facility-table" id="facility-table">
+              <thead>
+                <tr>
+                  <th class="col-check" title="Select up to 4 facilities to compare" aria-label="Compare"></th>
+                  <th class="sortable" data-sort="name">Facility<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable" data-sort="state">State<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable" data-sort="jurisdiction">Auth.<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="population">Pop.<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="occupancy">Occ.<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="staff_ratio">Staff/100<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable" data-sort="psychiatric_unit">Psych<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="active_programs">Prog.<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="max_custody">Max Cust<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-sort="prea_incidents">PREA<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="col-action">Link</th>
+                </tr>
+              </thead>
+              <tbody id="facility-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
       <!-- Basemap Degraded-Mode Banner (hidden unless basemap tiles fail) -->
       <div id="basemap-status-banner" class="basemap-status-banner" role="status" aria-live="polite" hidden>
         <span>Basemap tiles are currently unavailable. Facility markers and popups remain interactive.</span>
