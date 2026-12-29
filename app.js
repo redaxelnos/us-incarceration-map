@@ -11,6 +11,7 @@
 
   const state = {
     facilities: [],
+    facilityIndex: [],
     filtered: [],
     manifest: null,
     map: null,
@@ -21,11 +22,16 @@
     markerMap: new Map(),
     lastTriggerEl: null,
     shouldFocusPopup: false,
+    autocompleteResults: [],
+    autocompleteActiveIndex: -1,
     filters: {
       query: "",
+      state: "all",
       tier: "all",
       jurisdiction: "all",
       psych: "all",
+      minOccupancy: 0,
+      programs: "all",
       minPrea: 0,
     },
   };
@@ -50,6 +56,12 @@
 
   function formatNumber(num) {
     return Number(num).toLocaleString("en-US");
+  }
+
+  function formatTitleCase(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
 
   function computeRadius(population) {
@@ -276,6 +288,119 @@
     });
 
     return new PanResetControl().addTo(map);
+  function setupBasemapFailover(
+    map,
+    { primaryGroup, primaryTileLayers, fallbackLayer, lightLayer }
+  ) {
+    const TILE_ERROR_THRESHOLD = 3;
+    let hasFailedOver = false;
+    let primaryErrors = 0;
+    let fallbackErrors = 0;
+    let lightErrors = 0;
+
+    const statusBanner = document.getElementById("basemap-status-banner");
+    const retryButton = document.getElementById("basemap-retry-btn");
+
+    function showStatusBanner() {
+      if (statusBanner) {
+        statusBanner.hidden = false;
+      }
+    }
+
+    function hideStatusBanner() {
+      if (statusBanner) {
+        statusBanner.hidden = true;
+      }
+    }
+
+    function switchToFallback(activeLayer) {
+      if (!hasFailedOver) {
+        hasFailedOver = true;
+        fallbackErrors = 0;
+        map.removeLayer(activeLayer);
+        fallbackLayer.addTo(map);
+      } else {
+        showStatusBanner();
+      }
+    }
+
+    for (const layer of primaryTileLayers) {
+      layer.on("tileload", () => {
+        primaryErrors = 0;
+        if (map.hasLayer(primaryGroup)) {
+          hideStatusBanner();
+        }
+      });
+
+      layer.on("tileerror", () => {
+        if (!map.hasLayer(primaryGroup)) return;
+        primaryErrors += 1;
+        if (primaryErrors >= TILE_ERROR_THRESHOLD) {
+          switchToFallback(primaryGroup);
+        }
+      });
+    }
+
+    lightLayer.on("tileload", () => {
+      lightErrors = 0;
+      if (map.hasLayer(lightLayer)) {
+        hideStatusBanner();
+      }
+    });
+
+    lightLayer.on("tileerror", () => {
+      if (!map.hasLayer(lightLayer)) return;
+      lightErrors += 1;
+      if (lightErrors >= TILE_ERROR_THRESHOLD) {
+        switchToFallback(lightLayer);
+      }
+    });
+
+    fallbackLayer.on("tileload", () => {
+      fallbackErrors = 0;
+      if (map.hasLayer(fallbackLayer)) {
+        hideStatusBanner();
+      }
+    });
+
+    fallbackLayer.on("tileerror", () => {
+      if (!map.hasLayer(fallbackLayer)) return;
+      fallbackErrors += 1;
+      if (fallbackErrors >= TILE_ERROR_THRESHOLD) {
+        showStatusBanner();
+      }
+    });
+
+    map.on("baselayerchange", () => {
+      primaryErrors = 0;
+      fallbackErrors = 0;
+      lightErrors = 0;
+      hideStatusBanner();
+    });
+
+    if (retryButton) {
+      retryButton.addEventListener("click", () => {
+        hideStatusBanner();
+        hasFailedOver = false;
+        primaryErrors = 0;
+        fallbackErrors = 0;
+        lightErrors = 0;
+
+        if (map.hasLayer(fallbackLayer)) {
+          map.removeLayer(fallbackLayer);
+        }
+        if (map.hasLayer(lightLayer)) {
+          map.removeLayer(lightLayer);
+        }
+        if (!map.hasLayer(primaryGroup)) {
+          primaryGroup.addTo(map);
+        } else {
+          for (const layer of primaryTileLayers) {
+            layer.redraw();
+          }
+        }
+      });
+    }
   }
 
   function initMap() {
@@ -346,22 +471,32 @@
     });
     new ResetViewControl().addTo(map);
 
-    const darkBasemap = L.layerGroup([
-      L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
-          maxZoom: 16,
-        }
-      ),
-      L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "",
-          maxZoom: 16,
-        }
-      ),
-    ]);
+    const darkBaseTiles = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+        maxZoom: 16,
+      }
+    );
+    const darkRefTiles = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "",
+        maxZoom: 16,
+      }
+    );
+    const darkBasemap = L.layerGroup([darkBaseTiles, darkRefTiles]);
+
+    const osmDarkBasemap = L.tileLayer(
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+        className: "dark-basemap-tiles",
+        maxZoom: 18,
+        maxNativeZoom: 19,
+      }
+    );
 
     const lightBasemap = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -373,12 +508,20 @@
 
     darkBasemap.addTo(map);
 
+    setupBasemapFailover(map, {
+      primaryGroup: darkBasemap,
+      primaryTileLayers: [darkBaseTiles, darkRefTiles],
+      fallbackLayer: osmDarkBasemap,
+      lightLayer: lightBasemap,
+    });
+
     const standardLayer = L.featureGroup().addTo(map);
     const highStressLayer = L.featureGroup().addTo(map);
 
     const baseLayers = {
-      "Dark Gray Basemap": darkBasemap,
-      "Light Gray Basemap": lightBasemap,
+      "Dark Gray (Esri)": darkBasemap,
+      "Dark Street (OSM)": osmDarkBasemap,
+      "Light Gray (Esri)": lightBasemap,
     };
 
     const overlays = {
@@ -606,6 +749,7 @@
   }
 
   function renderMarkers(facilities) {
+  function buildFacilityIndex(facilities) {
     if (state.map) {
       state.map.closePopup();
     }
@@ -615,7 +759,7 @@
 
     const labelCounts = new Map();
 
-    for (const facility of facilities) {
+    state.facilityIndex = facilities.map((facility) => {
       const isHigh = facility.risk_tier === "high_stress";
       const targetLayer = isHigh ? state.highStressLayer : state.standardLayer;
       const visualRadius = computeRadius(facility.population);
@@ -688,6 +832,31 @@
 
     if (window.innerWidth <= MOBILE_BREAKPOINT) {
       setDrawerCollapsed(true);
+      const layerGroup = isHigh ? state.highStressLayer : state.standardLayer;
+      return {
+        facility,
+        marker,
+        layerGroup,
+        nameLower: facility.name.toLowerCase(),
+        stateLower: facility.state.toLowerCase(),
+      };
+    });
+  }
+
+  function populateStateFilter(facilities) {
+    const stateSelect = document.getElementById("filter-state");
+    if (!stateSelect) return;
+
+    const uniqueStates = Array.from(
+      new Set(facilities.map((f) => f.state).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+
+    stateSelect.innerHTML = `<option value="all">State: All (${uniqueStates.length})</option>`;
+    for (const st of uniqueStates) {
+      const opt = document.createElement("option");
+      opt.value = st;
+      opt.textContent = formatTitleCase(st);
+      stateSelect.appendChild(opt);
     }
 
     state.lastTriggerEl = triggerEl || null;
@@ -747,22 +916,55 @@
 
   function applyFilters() {
     const query = state.filters.query.trim().toLowerCase();
-    const { tier, jurisdiction, psych, minPrea } = state.filters;
+    const {
+      state: selectedState,
+      tier,
+      jurisdiction,
+      psych,
+      minOccupancy,
+      programs,
+      minPrea,
+    } = state.filters;
 
-    const filtered = state.facilities.filter((f) => {
+    const filtered = [];
+
+    for (const entry of state.facilityIndex) {
+      const f = entry.facility;
+      let match = true;
+
       if (query) {
         const matchName = f.name.toLowerCase().includes(query);
         const matchState = f.state.toLowerCase().includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
         if (!matchName && !matchState && !matchJur) return false;
+        if (!entry.nameLower.includes(query) && !entry.stateLower.includes(query)) {
+          match = false;
+        }
       }
-      if (tier !== "all" && f.risk_tier !== tier) return false;
-      if (jurisdiction !== "all" && f.jurisdiction !== jurisdiction) return false;
-      if (psych === "yes" && !f.psychiatric_unit) return false;
-      if (psych === "no" && f.psychiatric_unit) return false;
-      if (f.prea_incidents < minPrea) return false;
-      return true;
-    });
+      if (match && selectedState !== "all" && f.state !== selectedState) match = false;
+      if (match && tier !== "all" && f.risk_tier !== tier) match = false;
+      if (match && jurisdiction !== "all" && f.jurisdiction !== jurisdiction) match = false;
+      if (match && psych === "yes" && !f.psychiatric_unit) match = false;
+      if (match && psych === "no" && f.psychiatric_unit) match = false;
+      if (match && minOccupancy > 0 && Number(f.occupancy) < minOccupancy) match = false;
+      if (match && programs !== "all" && Number(f.active_programs) !== Number(programs)) {
+        match = false;
+      }
+      if (match && f.prea_incidents < minPrea) match = false;
+
+      const isPresent = entry.layerGroup.hasLayer(entry.marker);
+      if (match) {
+        filtered.push(f);
+        if (!isPresent) {
+          entry.layerGroup.addLayer(entry.marker);
+        }
+      } else if (isPresent) {
+        if (entry.marker.isPopupOpen && entry.marker.isPopupOpen()) {
+          entry.marker.closePopup();
+        }
+        entry.layerGroup.removeLayer(entry.marker);
+      }
+    }
 
     state.filtered = filtered;
     renderMarkers(filtered);
@@ -773,22 +975,173 @@
       badge.textContent = `${formatNumber(filtered.length)} / ${formatNumber(state.facilities.length)}`;
     }
 
+    const fitBtn = document.getElementById("fit-results-btn");
+    if (fitBtn) {
+      fitBtn.disabled = filtered.length === 0;
+    }
+
     const exportBtn = document.getElementById("export-csv-btn");
     if (exportBtn) {
       exportBtn.disabled = filtered.length === 0;
     }
 
+    const emptyStateEl = document.getElementById("filter-empty-state");
+    if (emptyStateEl) {
+      emptyStateEl.classList.toggle(
+        "is-hidden",
+        !(state.facilities.length > 0 && filtered.length === 0)
+      );
+    }
+
     const hasActiveFilters =
       Boolean(query) ||
+      selectedState !== "all" ||
       tier !== "all" ||
       jurisdiction !== "all" ||
       psych !== "all" ||
+      minOccupancy > 0 ||
+      programs !== "all" ||
       minPrea > 0;
 
     const resetBtn = document.getElementById("reset-filters-btn");
     if (resetBtn) {
       resetBtn.classList.toggle("is-hidden", !hasActiveFilters);
     }
+  }
+
+  function closeAutocomplete() {
+    const listEl = document.getElementById("facility-autocomplete");
+    const searchInput = document.getElementById("search-input");
+    state.autocompleteResults = [];
+    state.autocompleteActiveIndex = -1;
+    if (listEl) {
+      listEl.classList.add("is-hidden");
+      listEl.innerHTML = "";
+    }
+    if (searchInput) {
+      searchInput.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function updateAutocompleteHighlight() {
+    const listEl = document.getElementById("facility-autocomplete");
+    if (!listEl) return;
+    const items = listEl.querySelectorAll(".autocomplete-item");
+    items.forEach((item, idx) => {
+      const isActive = idx === state.autocompleteActiveIndex;
+      item.classList.toggle("is-active", isActive);
+      item.setAttribute("aria-selected", String(isActive));
+      if (isActive) {
+        item.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function selectAutocompleteFacility(entry) {
+    if (!entry || !state.map) return;
+
+    const searchInput = document.getElementById("search-input");
+    if (searchInput) {
+      searchInput.value = entry.facility.name;
+    }
+    state.filters.query = entry.facility.name;
+    closeAutocomplete();
+    applyFilters();
+
+    // Ensure the selected facility's marker & layer group are visible on the map
+    if (!state.map.hasLayer(entry.layerGroup)) {
+      entry.layerGroup.addTo(state.map);
+    }
+    if (!entry.layerGroup.hasLayer(entry.marker)) {
+      entry.layerGroup.addLayer(entry.marker);
+    }
+
+    const targetLatLng = L.latLng(entry.facility.latitude, entry.facility.longitude);
+    const targetZoom = Math.max(state.map.getZoom(), 9);
+
+    // Offset slightly upward so the popup opens cleanly below the floating filter bar
+    const filterBarEl = document.getElementById("facility-filter-bar");
+    const barHeight = filterBarEl ? filterBarEl.getBoundingClientRect().height : 0;
+    const projected = state.map.project(targetLatLng, targetZoom);
+    const offsetCenter = state.map.unproject(
+      projected.subtract([0, Math.round(barHeight * 0.45)]),
+      targetZoom
+    );
+
+    state.map.once("moveend", () => {
+      entry.marker.openPopup();
+    });
+    state.map.flyTo(offsetCenter, targetZoom, { duration: 0.6 });
+  }
+
+  function renderAutocomplete(rawQuery) {
+    const listEl = document.getElementById("facility-autocomplete");
+    const searchInput = document.getElementById("search-input");
+    if (!listEl || !searchInput) return;
+
+    const query = rawQuery.trim().toLowerCase();
+    if (!query) {
+      closeAutocomplete();
+      return;
+    }
+
+    const prefixMatches = [];
+    const nameMatches = [];
+    const stateMatches = [];
+
+    for (const entry of state.facilityIndex) {
+      if (entry.nameLower.startsWith(query)) {
+        prefixMatches.push(entry);
+      } else if (entry.nameLower.includes(query)) {
+        nameMatches.push(entry);
+      } else if (entry.stateLower.includes(query)) {
+        stateMatches.push(entry);
+      }
+    }
+
+    const results = [...prefixMatches, ...nameMatches, ...stateMatches].slice(0, 8);
+    state.autocompleteResults = results;
+    state.autocompleteActiveIndex = -1;
+
+    if (!results.length) {
+      closeAutocomplete();
+      return;
+    }
+
+    listEl.innerHTML = results
+      .map((entry, idx) => {
+        const f = entry.facility;
+        const dotClass = f.risk_tier === "high_stress" ? "is-high" : "is-standard";
+        return `
+          <li class="autocomplete-item" role="option" aria-selected="false" data-idx="${idx}">
+            <div class="autocomplete-main">
+              <span class="autocomplete-name">${escapeHtml(f.name)}</span>
+              <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}</span>
+            </div>
+            <span class="autocomplete-dot ${dotClass}" aria-hidden="true"></span>
+          </li>
+        `;
+      })
+      .join("");
+
+    listEl.classList.remove("is-hidden");
+    searchInput.setAttribute("aria-expanded", "true");
+  }
+
+  function fitToResults() {
+    if (!state.map || !state.filtered.length) return;
+
+    const latLngs = state.filtered.map((f) => [f.latitude, f.longitude]);
+    const bounds = L.latLngBounds(latLngs);
+    const filterBarEl = document.getElementById("facility-filter-bar");
+    const barHeight = filterBarEl ? filterBarEl.getBoundingClientRect().height : 64;
+
+    state.map.fitBounds(bounds, {
+      paddingTopLeft: [28, Math.round(barHeight) + 28],
+      paddingBottomRight: [40, 64],
+      maxZoom: 11,
+      animate: true,
+    });
   }
 
   function csvEscape(value) {
@@ -927,12 +1280,36 @@
     // Search and filter inputs (two-way synced between floating filter bar and Facility Directory)
     const searchInput = document.getElementById("search-input");
     const dirSearchInput = document.getElementById("facility-search");
+    // Guard Leaflet map clicks and scroll wheel under the floating filter bar
+    const filterBarEl = document.getElementById("facility-filter-bar");
+    if (filterBarEl && typeof L !== "undefined" && L.DomEvent) {
+      L.DomEvent.disableClickPropagation(filterBarEl);
+      L.DomEvent.disableScrollPropagation(filterBarEl);
+    }
+
+    // Desktop collapse/expand toggle for the floating filter bar
+    const toggleFiltersBtn = document.getElementById("toggle-filters-btn");
+    if (toggleFiltersBtn && filterBarEl) {
+      toggleFiltersBtn.addEventListener("click", () => {
+        const isCollapsed = filterBarEl.classList.toggle("is-collapsed");
+        toggleFiltersBtn.setAttribute("aria-expanded", String(!isCollapsed));
+      });
+    }
+
+    // Search and filter inputs
+    const searchInput = document.getElementById("search-input");
+    const autocompleteList = document.getElementById("facility-autocomplete");
+    const stateSelect = document.getElementById("filter-state");
     const tierSelect = document.getElementById("filter-tier");
     const dirRiskSelect = document.getElementById("risk-filter");
     const jurSelect = document.getElementById("filter-jurisdiction");
     const psychSelect = document.getElementById("filter-psych");
+    const occupancySelect = document.getElementById("filter-occupancy");
+    const programsSelect = document.getElementById("filter-programs");
     const preaSelect = document.getElementById("filter-prea");
+    const fitBtn = document.getElementById("fit-results-btn");
     const resetBtn = document.getElementById("reset-filters-btn");
+    const emptyResetBtn = document.getElementById("empty-reset-btn");
     const exportBtn = document.getElementById("export-csv-btn");
 
     // Skip links focus routing
@@ -969,6 +1346,27 @@
           layerToggle.focus();
         }
       });
+    function resetAllFilters() {
+      state.filters = {
+        query: "",
+        state: "all",
+        tier: "all",
+        jurisdiction: "all",
+        psych: "all",
+        minOccupancy: 0,
+        programs: "all",
+        minPrea: 0,
+      };
+      if (searchInput) searchInput.value = "";
+      if (stateSelect) stateSelect.value = "all";
+      if (tierSelect) tierSelect.value = "all";
+      if (jurSelect) jurSelect.value = "all";
+      if (psychSelect) psychSelect.value = "all";
+      if (occupancySelect) occupancySelect.value = "0";
+      if (programsSelect) programsSelect.value = "all";
+      if (preaSelect) preaSelect.value = "0";
+      closeAutocomplete();
+      applyFilters();
     }
 
     if (searchInput) {
@@ -987,6 +1385,70 @@
         if (searchInput && searchInput.value !== e.target.value) {
           searchInput.value = e.target.value;
         }
+        applyFilters();
+        renderAutocomplete(e.target.value);
+      });
+
+      searchInput.addEventListener("focus", (e) => {
+        if (e.target.value.trim()) {
+          renderAutocomplete(e.target.value);
+        }
+      });
+
+      searchInput.addEventListener("keydown", (e) => {
+        if (!state.autocompleteResults.length) {
+          if (e.key === "Escape") {
+            closeAutocomplete();
+          }
+          return;
+        }
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          state.autocompleteActiveIndex =
+            (state.autocompleteActiveIndex + 1) % state.autocompleteResults.length;
+          updateAutocompleteHighlight();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          state.autocompleteActiveIndex =
+            (state.autocompleteActiveIndex - 1 + state.autocompleteResults.length) %
+            state.autocompleteResults.length;
+          updateAutocompleteHighlight();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const idx = state.autocompleteActiveIndex >= 0 ? state.autocompleteActiveIndex : 0;
+          const chosen = state.autocompleteResults[idx];
+          if (chosen) {
+            selectAutocompleteFacility(chosen);
+          }
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeAutocomplete();
+        }
+      });
+    }
+
+    if (autocompleteList) {
+      autocompleteList.addEventListener("mousedown", (e) => {
+        const item = e.target.closest(".autocomplete-item");
+        if (!item) return;
+        e.preventDefault();
+        const idx = Number(item.dataset.idx);
+        const chosen = state.autocompleteResults[idx];
+        if (chosen) {
+          selectAutocompleteFacility(chosen);
+        }
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (filterBarEl && !filterBarEl.contains(e.target)) {
+        closeAutocomplete();
+      }
+    });
+
+    if (stateSelect) {
+      stateSelect.addEventListener("change", (e) => {
+        state.filters.state = e.target.value;
         applyFilters();
       });
     }
@@ -1025,11 +1487,29 @@
       });
     }
 
+    if (occupancySelect) {
+      occupancySelect.addEventListener("change", (e) => {
+        state.filters.minOccupancy = Number(e.target.value) || 0;
+        applyFilters();
+      });
+    }
+
+    if (programsSelect) {
+      programsSelect.addEventListener("change", (e) => {
+        state.filters.programs = e.target.value;
+        applyFilters();
+      });
+    }
+
     if (preaSelect) {
       preaSelect.addEventListener("change", (e) => {
         state.filters.minPrea = Number(e.target.value) || 0;
         applyFilters();
       });
+    }
+
+    if (fitBtn) {
+      fitBtn.addEventListener("click", fitToResults);
     }
 
     if (resetBtn) {
@@ -1050,6 +1530,11 @@
         if (preaSelect) preaSelect.value = "0";
         applyFilters();
       });
+      resetBtn.addEventListener("click", resetAllFilters);
+    }
+
+    if (emptyResetBtn) {
+      emptyResetBtn.addEventListener("click", resetAllFilters);
     }
 
     if (exportBtn) {
@@ -1083,6 +1568,8 @@
       state.manifest = manifest;
 
       renderManifest(manifest);
+      populateStateFilter(facilities);
+      buildFacilityIndex(facilities);
       applyFilters();
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
