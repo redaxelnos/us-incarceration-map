@@ -14,8 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
     
-            <meta name="viewport" content="width=device-width,
-                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
             <style>
                 #map_b896511cc08d7f5d17d710c1e76cb661 {
                     position: relative;
@@ -55,34 +54,69 @@
     
     
 <style>
-body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
-#narrative-panel { width: 450px; min-width: 450px; height: 100vh; overflow-y: auto; background: #2d3436; border-right: 3px solid #0984e3; padding: 30px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
-#map-container { flex-grow: 1; height: 100vh; position: relative; }
-.folium-map { width: 100% !important; height: 100% !important; position: absolute !important; }
-h1 { color: #ffffff; font-size: 24px; text-transform: uppercase; margin-top: 0; margin-bottom: 10px; line-height: 1.2; }
-.subtitle { color: #0984e3; font-weight: bold; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 25px; display: block; }
-p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
+body { margin: 0; padding: 0; display: flex; flex-direction: row; height: 100vh; width: 100vw; overflow: hidden; font-family: 'Segoe UI', Tahoma, sans-serif; background: #1e272e; color: #dfe6e9; }
+#narrative-panel { width: clamp(320px, 30vw, 420px); flex: 0 0 clamp(320px, 30vw, 420px); min-width: 0; height: 100vh; overflow-y: auto; background: #2d3436; border-right: 3px solid #0984e3; padding: 26px 24px; box-sizing: border-box; z-index: 1000; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
+#narrative-panel::-webkit-scrollbar { width: 6px; }
+#narrative-panel::-webkit-scrollbar-track { background: #1e272e; }
+#narrative-panel::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+#narrative-toggle { display: none; }
+#narrative-content { width: 100%; box-sizing: border-box; }
+#map-container { flex: 1 1 auto; min-width: 0; height: 100vh; position: relative; overflow: hidden; }
+.folium-map { width: 100% !important; height: 100% !important; position: relative !important; }
+h1 { color: #ffffff; font-size: 22px; text-transform: uppercase; margin-top: 0; margin-bottom: 10px; line-height: 1.25; }
+.subtitle { color: #0984e3; font-weight: bold; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 20px; display: block; }
+p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 18px; }
 .highlight { color: #55efc4; font-weight: bold; }
 .highlight-bad { color: #ff7675; font-weight: bold; }
-.chart-container { background: #1e272e; padding: 20px; border-radius: 8px; border: 1px solid #636e72; margin: 30px 0; }
-.chart-title { color: #ffffff; font-size: 13px; text-transform: uppercase; margin-bottom: 15px; font-weight: bold; }
-.bar-row { display: flex; align-items: center; margin-bottom: 12px; font-size: 12px; }
-.bar-label { width: 120px; text-align: right; padding-right: 15px; color: #b2bec3; }
-.bar-track { flex-grow: 1; display: flex; align-items: center; position: relative; }
+.chart-container { background: #1e272e; padding: 16px 14px; border-radius: 8px; border: 1px solid #636e72; margin: 24px 0; overflow: hidden; }
+.chart-title { color: #ffffff; font-size: 12px; text-transform: uppercase; margin-bottom: 14px; font-weight: bold; }
+.bar-row { display: flex; align-items: center; margin-bottom: 12px; font-size: 11px; }
+.bar-label { width: 104px; flex-shrink: 0; text-align: right; padding-right: 10px; color: #b2bec3; line-height: 1.2; }
+.bar-track { flex-grow: 1; min-width: 0; display: flex; align-items: center; position: relative; }
 .bar-center { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #636e72; z-index: 0; }
-.bar { height: 18px; border-radius: 3px; z-index: 1; display: flex; align-items: center; font-size: 10px; color: #fff; font-weight: bold; white-space: nowrap; }
+.bar { height: 18px; border-radius: 3px; z-index: 1; display: flex; align-items: center; font-size: 10px; color: #fff; font-weight: bold; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75); }
 .bar.negative { background: #55efc4; justify-content: flex-end; padding-right: 5px; }
 .bar.positive { background: #ff7675; justify-content: flex-start; padding-left: 5px; }
 .leaflet-popup-content-wrapper { background: #1e272e !important; color: #dfe6e9 !important; border-radius: 8px !important; }
 .leaflet-popup-tip { background: #1e272e !important; }
-.leaflet-popup-content { width: 340px !important; margin: 12px !important; font-family: sans-serif; line-height: 1.4; }
+.leaflet-popup-content { width: min(340px, 80vw) !important; max-width: 80vw !important; margin: 12px !important; font-family: sans-serif; line-height: 1.4; box-sizing: border-box; }
 .drawer-header { border-bottom: 2px solid #0984e3; padding-bottom: 6px; margin-bottom: 10px; }
 .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; margin-bottom: 10px; }
 .data-card { background: #2d3436; padding: 8px; border-radius: 5px; border: 1px solid #636e72; }
 .source-tag { font-size: 10px; color: #55efc4; display: block; margin-top: 2px; }
+.leaflet-control-zoom a { text-decoration: none !important; color: #222222 !important; }
+.leaflet-control-layers { max-width: calc(100vw - 80px); }
+.leaflet-control-layers-base label,
+.leaflet-control-layers-overlays label { display: flex; align-items: center; gap: 6px; }
+.leaflet-control-layers-base label span,
+.leaflet-control-layers-overlays label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) {
+    body { flex-direction: column; height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
+    #map-container { order: 1; flex: 1 1 auto; width: 100%; height: auto; min-height: 35vh; }
+    #narrative-panel { order: 2; width: 100%; max-width: 100%; flex: 0 0 auto; height: 44vh; max-height: 75vh; overflow: hidden; display: flex; flex-direction: column; border-right: none; border-top: 3px solid #0984e3; padding: 0; box-shadow: 0 -4px 15px rgba(0,0,0,0.5); }
+    #narrative-panel.is-collapsed { height: auto; }
+    #narrative-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 16px; background: #262c2e; color: #ffffff; border: none; border-bottom: 1px solid #3d464a; font-size: 13px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; flex-shrink: 0; box-sizing: border-box; }
+    #narrative-toggle:focus-visible { outline: 2px solid #0984e3; outline-offset: -2px; }
+    #narrative-panel.is-collapsed #narrative-toggle { border-bottom: none; }
+    #narrative-toggle .toggle-chevron { font-size: 12px; color: #55efc4; transition: transform 0.2s ease; }
+    #narrative-panel.is-collapsed #narrative-toggle .toggle-chevron { transform: rotate(180deg); }
+    #narrative-content { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 16px; -webkit-overflow-scrolling: touch; }
+    #narrative-panel.is-collapsed #narrative-content { display: none; }
+    h1 { font-size: 18px; }
+    .subtitle { font-size: 11px; margin-bottom: 14px; }
+    p { font-size: 13px; margin-bottom: 14px; }
+    .chart-container { margin: 16px 0; padding: 12px 10px; }
+    .bar-label { width: 92px; padding-right: 8px; font-size: 10.5px; }
+    .bar { font-size: 9.5px; }
+}
 </style>
     
 <div id="narrative-panel">
+    <button id="narrative-toggle" type="button" aria-expanded="true" aria-controls="narrative-content">
+        <span class="toggle-label">Analysis &amp; Regression Findings</span>
+        <span class="toggle-chevron" aria-hidden="true">&#9660;</span>
+    </button>
+    <div id="narrative-content">
     <h1>Beyond Overcrowding: The True Drivers of Institutional Violence</h1>
     <span class="subtitle">A Live Multivariate Analysis of 437 Verified Facilities</span>
     
@@ -155,11 +189,11 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
     <p><b>2. The Cost of Idleness:</b> For every active work program a facility supports (prison industries, farming, public works), incident rates decline. Keeping populations actively engaged improves safety outcomes.</p>
     
     <p><b>3. The Overcrowding Multiplier:</b> When evaluated in a vacuum, overcrowding looks inconclusive. But when holding staffing and programs constant, severe capacity stress operates as a <span class='highlight-bad'>statistically significant multiplier</span> of baseline violence.</p>
+    </div>
 </div>
 <div id="map-container">
-    </div>
-    
-            <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
+    <div class="folium-map" id="map_b896511cc08d7f5d17d710c1e76cb661" ></div>
+</div>
         
 </body>
 <script>
@@ -172,7 +206,7 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
                     crs: L.CRS.EPSG3857,
                     ...{
   "zoom": 5,
-  "zoomControl": false,
+  "zoomControl": true,
   "preferCanvas": false,
 }
 
@@ -11693,6 +11727,56 @@ p { font-size: 14px; line-height: 1.6; color: #b2bec3; margin-bottom: 20px; }
   "autoZIndex": true,
 }
             ).addTo(map_b896511cc08d7f5d17d710c1e76cb661);
+
+            (function () {
+                var mapInstance = map_b896511cc08d7f5d17d710c1e76cb661;
+                var layerControl = layer_control_67330fe98479ae9599721b7bc2378e73;
+                var narrativePanel = document.getElementById("narrative-panel");
+                var narrativeToggle = document.getElementById("narrative-toggle");
+                var conusBounds = L.latLngBounds([24.5, -125.0], [49.5, -66.9]);
+
+                function syncLayerControlForViewport() {
+                    if (window.innerWidth <= 900) {
+                        layerControl.collapse();
+                    } else {
+                        layerControl.expand();
+                    }
+                }
+
+                function fitInitialContinentalView() {
+                    mapInstance.invalidateSize(false);
+                    mapInstance.fitBounds(conusBounds, { padding: [20, 20], animate: false });
+                }
+
+                syncLayerControlForViewport();
+                fitInitialContinentalView();
+                window.requestAnimationFrame(function () {
+                    fitInitialContinentalView();
+                });
+
+                var resizeTimer = null;
+                window.addEventListener("resize", function () {
+                    if (resizeTimer) {
+                        window.clearTimeout(resizeTimer);
+                    }
+                    syncLayerControlForViewport();
+                    mapInstance.invalidateSize(false);
+                    resizeTimer = window.setTimeout(function () {
+                        mapInstance.invalidateSize(false);
+                    }, 120);
+                });
+
+                if (narrativeToggle && narrativePanel) {
+                    narrativeToggle.addEventListener("click", function () {
+                        var collapsed = narrativePanel.classList.toggle("is-collapsed");
+                        narrativeToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+                        mapInstance.invalidateSize(false);
+                        window.requestAnimationFrame(function () {
+                            mapInstance.invalidateSize(false);
+                        });
+                    });
+                }
+            })();
 
         
 </script>
