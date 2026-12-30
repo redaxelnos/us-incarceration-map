@@ -1,6 +1,30 @@
 # Agent & Contributor Verification Guide
 
 Before committing or opening a pull request, run the exact verification checks executed by `.github/workflows/ci.yml` from the repository root:
+# AGENTS.md
+
+## Local Verification Commands
+
+Run these commands from the repository root before opening a pull request.
+
+### 1. Lint and Format Check (Ruff)
+
+```bash
+ruff check .
+ruff format --check .
+```
+
+### 2. Pre-commit Hooks
+
+Run all configured pre-commit checks (whitespace, EOF, YAML, JSON, merge conflicts, Ruff lint, and Ruff format):
+
+```bash
+pre-commit run --all-files
+```
+
+### 3. Dataset and Map Verification Scripts
+
+Validate `data/facilities.json` and `data/data_manifest.json` integrity, and verify `index.html` and `app.js` payload budgets and rendering invariants:
 
 ```bash
 python3 scripts/validate_data.py
@@ -16,3 +40,17 @@ node --check app.js
   - `python3 verify_map.py` — verifies `index.html` raw and gzip byte budgets, `preferCanvas: true` in `app.js`, facility dataset counts, absence of eager jQuery calls, and lazy `bindPopup`/`bindTooltip` callbacks with `escapeHtml`.
   - `node --check app.js` — verifies JavaScript syntax in `app.js` using Node.js without executing browser code.
 - **Exit codes**: Every command must exit with status `0` before pushing changes.
+```
+
+## Additional Local Code Quality Checks
+
+Auto-format Python scripts with Ruff locally:
+
+```bash
+ruff format .
+```
+
+## Standards
+
+- Ruff configuration is defined in `pyproject.toml` (pinned to `ruff==0.17.6` in `.pre-commit-config.yaml`).
+- Do not disable lint rules, add `# noqa` suppressions for fixable issues, or mask failures with `--exit-zero`.
