@@ -70,26 +70,30 @@ def validate() -> list[str]:
         return errors
 
     # Validate manifest required keys
-    for key in (
-        "dataset_version",
-        "total_facilities",
-        "tier_counts",
-        "jurisdiction_counts",
-        "regression_sample_size",
-        "sources",
-        "published_model_coefficients",
-        "methodology_notes",
-    ):
-        if key not in manifest:
-            errors.append(f"Manifest missing required key: '{key}'")
+    errors.extend(
+        f"Manifest missing required key: '{key}'"
+        for key in (
+            "dataset_version",
+            "total_facilities",
+            "tier_counts",
+            "jurisdiction_counts",
+            "regression_sample_size",
+            "sources",
+            "published_model_coefficients",
+            "methodology_notes",
+        )
+        if key not in manifest
+    )
 
     if not isinstance(manifest.get("sources"), list) or not manifest["sources"]:
         errors.append("Manifest 'sources' must be a non-empty list.")
     else:
         for idx, src in enumerate(manifest["sources"]):
-            for field in ("name", "short_name", "vintage"):
-                if not isinstance(src, dict) or not str(src.get(field, "")).strip():
-                    errors.append(f"Manifest sources[{idx}] missing non-empty '{field}'.")
+            errors.extend(
+                f"Manifest sources[{idx}] missing non-empty '{field}'."
+                for field in ("name", "short_name", "vintage")
+                if not isinstance(src, dict) or not str(src.get(field, "")).strip()
+            )
 
     tier_counts: collections.Counter[str] = collections.Counter()
     jurisdiction_counts: collections.Counter[str] = collections.Counter()
@@ -115,12 +119,18 @@ def validate() -> list[str]:
 
         lat = record.get("latitude")
         lng = record.get("longitude")
-        if isinstance(lat, (int, float)) and not isinstance(lat, bool):
-            if not (US_LAT_MIN <= lat <= US_LAT_MAX):
-                errors.append(f"Record {idx} ({record.get('name')}): latitude {lat} out of US bounds.")
-        if isinstance(lng, (int, float)) and not isinstance(lng, bool):
-            if not (US_LNG_MIN <= lng <= US_LNG_MAX):
-                errors.append(f"Record {idx} ({record.get('name')}): longitude {lng} out of US bounds.")
+        if (
+            isinstance(lat, (int, float))
+            and not isinstance(lat, bool)
+            and not (US_LAT_MIN <= lat <= US_LAT_MAX)
+        ):
+            errors.append(f"Record {idx} ({record.get('name')}): latitude {lat} out of US bounds.")
+        if (
+            isinstance(lng, (int, float))
+            and not isinstance(lng, bool)
+            and not (US_LNG_MIN <= lng <= US_LNG_MAX)
+        ):
+            errors.append(f"Record {idx} ({record.get('name')}): longitude {lng} out of US bounds.")
 
         if isinstance(record.get("population"), int) and record["population"] <= 0:
             errors.append(f"Record {idx} ({record.get('name')}): population must be > 0.")
@@ -158,20 +168,20 @@ def validate() -> list[str]:
         )
 
     manifest_tiers = manifest.get("tier_counts", {})
-    for tier in VALID_RISK_TIERS:
-        if tier_counts[tier] != manifest_tiers.get(tier):
-            errors.append(
-                f"Tier count mismatch for '{tier}': facilities.json has {tier_counts[tier]}, "
-                f"manifest declares {manifest_tiers.get(tier)}."
-            )
+    errors.extend(
+        f"Tier count mismatch for '{tier}': facilities.json has {tier_counts[tier]}, "
+        f"manifest declares {manifest_tiers.get(tier)}."
+        for tier in VALID_RISK_TIERS
+        if tier_counts[tier] != manifest_tiers.get(tier)
+    )
 
     manifest_jurisdictions = manifest.get("jurisdiction_counts", {})
-    for jur in VALID_JURISDICTIONS:
-        if jurisdiction_counts[jur] != manifest_jurisdictions.get(jur):
-            errors.append(
-                f"Jurisdiction count mismatch for '{jur}': facilities.json has {jurisdiction_counts[jur]}, "
-                f"manifest declares {manifest_jurisdictions.get(jur)}."
-            )
+    errors.extend(
+        f"Jurisdiction count mismatch for '{jur}': facilities.json has {jurisdiction_counts[jur]}, "
+        f"manifest declares {manifest_jurisdictions.get(jur)}."
+        for jur in VALID_JURISDICTIONS
+        if jurisdiction_counts[jur] != manifest_jurisdictions.get(jur)
+    )
 
     return errors
 
