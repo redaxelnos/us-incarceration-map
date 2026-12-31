@@ -2,11 +2,11 @@
 """Automated verification for Canvas marker rendering and lazy popups/tooltips."""
 
 import gzip
-from html.parser import HTMLParser
 import json
 import re
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -19,22 +19,24 @@ MAX_GZIP_BYTES = 25_000
 EXPECTED_TOTAL_FACILITIES = 498
 EXPECTED_TIER_COUNTS = {"high_stress": 272, "standard": 226}
 
-HTML_VOID_ELEMENTS = frozenset({
-    "area",
-    "base",
-    "br",
-    "col",
-    "embed",
-    "hr",
-    "img",
-    "input",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-})
+HTML_VOID_ELEMENTS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
 
 
 class _HTMLStructureValidator(HTMLParser):
@@ -92,15 +94,11 @@ def _check_js_syntax(app_js_path: Path) -> None:
             check=False,
         )
     except FileNotFoundError as exc:
-        raise AssertionError(
-            "Node.js ('node') is required on PATH to syntax-check app.js"
-        ) from exc
+        raise AssertionError("Node.js ('node') is required on PATH to syntax-check app.js") from exc
 
     if result.returncode != 0:
         details = (result.stderr or result.stdout or "").strip()
-        raise AssertionError(
-            f"JavaScript syntax check failed for {app_js_path.name}:\n{details}"
-        )
+        raise AssertionError(f"JavaScript syntax check failed for {app_js_path.name}:\n{details}")
 
 
 def _check_html_structure(html_text: str, index_path: Path) -> None:
@@ -109,18 +107,12 @@ def _check_html_structure(html_text: str, index_path: Path) -> None:
     parser.close()
 
     assert not parser.duplicate_ids, (
-        f"Duplicate DOM id attribute(s) in {index_path.name}: "
-        + ", ".join(parser.duplicate_ids)
+        f"Duplicate DOM id attribute(s) in {index_path.name}: " + ", ".join(parser.duplicate_ids)
     )
-    unclosed = [
-        f"<{tag}> opened at line {line}" for tag, line in parser.tag_stack
-    ]
-    all_tag_errors = parser.tag_errors + [
-        f"Unclosed {item}" for item in unclosed
-    ]
+    unclosed = [f"<{tag}> opened at line {line}" for tag, line in parser.tag_stack]
+    all_tag_errors = parser.tag_errors + [f"Unclosed {item}" for item in unclosed]
     assert not all_tag_errors, (
-        f"Unbalanced HTML tag nesting in {index_path.name}:\n  - "
-        + "\n  - ".join(all_tag_errors)
+        f"Unbalanced HTML tag nesting in {index_path.name}:\n  - " + "\n  - ".join(all_tag_errors)
     )
 
 
@@ -149,11 +141,25 @@ def verify(root: Path = ROOT) -> None:
     # 3. HTML unique IDs and balanced non-void tag nesting
     _check_html_structure(html_text, index_path)
 
-    # 4. Canvas renderer enabled in app.js
+    # 4. Canvas renderer enabled in app.js (no L.svg() renderer instantiation)
     assert re.search(r"preferCanvas\s*:\s*true", app_js), (
         "Missing preferCanvas: true in L.map options"
     )
     assert not re.search(r"preferCanvas\s*:\s*false", app_js), "Found preferCanvas: false in app.js"
+    assert not re.search(r"\bL\.svg\s*\(", app_js), (
+        "Found unexpected L.svg() instantiation in app.js; hit targets must use Canvas"
+    )
+
+    # 4b. Search debouncing helpers defined in app.js
+    assert re.search(r"\bSEARCH_DEBOUNCE_MS\s*=\s*\d+", app_js), (
+        "Missing SEARCH_DEBOUNCE_MS constant in app.js"
+    )
+    assert re.search(r"\bfunction\s+scheduleSearchFilter\s*\(", app_js), (
+        "Missing scheduleSearchFilter() debounce helper in app.js"
+    )
+    assert re.search(r"\bfunction\s+flushSearchFilter\s*\(", app_js), (
+        "Missing flushSearchFilter() debounce helper in app.js"
+    )
 
     # 5. Structured JSON facility dataset integrity
     facilities = json.loads(facilities_path.read_text(encoding="utf-8"))
