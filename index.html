@@ -256,6 +256,12 @@
           </div>
 
           <div id="filter-controls-group" class="filter-controls-group">
+            <select id="filter-verification" class="filter-select" aria-label="Metrics Verification Status">
+              <option value="verified" selected>Metrics: Verified Only</option>
+              <option value="all">Metrics: All Mapped</option>
+              <option value="flagged">Metrics: Flagged Duplicates</option>
+            </select>
+
             <select id="filter-state" class="filter-select" aria-label="State">
               <option value="all">State: All</option>
             </select>
@@ -349,7 +355,7 @@
       </div>
 
       <!-- Collapsible Bottom Facility Data Drawer -->
-      <section id="facility-drawer" class="facility-drawer collapsed" aria-label="Verified facilities data table">
+      <section id="facility-drawer" class="facility-drawer collapsed" aria-label="Mapped facilities data table">
         <div class="facility-drawer-toolbar">
           <button
             type="button"
@@ -361,7 +367,7 @@
             <svg class="facility-drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-            <span id="drawer-row-count" class="tabular-nums">498 Verified Facilities</span>
+            <span id="drawer-row-count" class="tabular-nums">Loading facilities…</span>
             <span id="drawer-compare-badge" class="drawer-count-pill is-hidden"></span>
           </button>
 
@@ -397,7 +403,7 @@
               <div id="export-csv-menu" class="export-menu" role="menu">
                 <button type="button" id="export-all-csv-btn" class="export-menu-item" role="menuitem">
                   <span>Export Visible Facilities</span>
-                  <span id="export-all-count" class="export-menu-meta tabular-nums">498 rows</span>
+                  <span id="export-all-count" class="export-menu-meta tabular-nums">0 rows</span>
                 </button>
                 <button type="button" id="export-compared-csv-btn" class="export-menu-item" role="menuitem" disabled>
                   <span>Export Compared Only</span>
