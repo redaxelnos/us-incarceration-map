@@ -87,6 +87,11 @@
     markerMap: new Map(),
     lastTriggerEl: null,
     shouldFocusPopup: false,
+    basemapTheme: "dark",
+    activeTooltipMarker: null,
+    tooltipCloseTimer: null,
+    autocompleteAnnounceTimer: null,
+    exportMenuController: null,
     sortKey: "prea_incidents",
     sortDir: "desc",
     activeFacilityId: null,
@@ -534,6 +539,7 @@
         fallbackErrors = 0;
         map.removeLayer(activeLayer);
         fallbackLayer.addTo(map);
+        applyBasemapMarkerPalette("dark");
       } else {
         showStatusBanner();
       }
@@ -614,6 +620,7 @@
             layer.redraw();
           }
         }
+        applyBasemapMarkerPalette("dark");
       });
     }
   }
@@ -756,6 +763,10 @@
 
     createPanResetControl(map);
 
+    map.on("baselayerchange", (e) => {
+      applyBasemapMarkerPalette(e.layer === lightBasemap ? "light" : "dark");
+    });
+
     // Re-apply ARIA attributes & keyboard handlers when overlays are re-enabled
     map.on("overlayadd", () => {
       window.requestAnimationFrame(() => {
@@ -798,7 +809,16 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && map._popup) {
+      if (e.key !== "Escape") return;
+      if (
+        state.activeTooltipMarker &&
+        typeof state.activeTooltipMarker.isTooltipOpen === "function" &&
+        state.activeTooltipMarker.isTooltipOpen()
+      ) {
+        cancelTooltipClose();
+        state.activeTooltipMarker.closeTooltip();
+      }
+      if (map._popup) {
         map.closePopup();
       }
     });
@@ -911,39 +931,188 @@
     `;
   }
 
-  const MARKER_STYLES = {
-    high_stress: {
-      color: "#ffc107",
-      weight: 2,
-      opacity: 0.95,
-      dashArray: "4, 3",
-      fillColor: "#ff5451",
-      fillOpacity: 0.85,
-      interactive: false,
+  const MARKER_PALETTES = {
+    dark: {
+      high_stress: {
+        color: "#ffc107",
+        weight: 2,
+        opacity: 0.95,
+        dashArray: "4, 3",
+        fillColor: "#ff5451",
+        fillOpacity: 0.85,
+        interactive: false,
+      },
+      high_stress_outer: {
+        color: "#ffc107",
+        weight: 1.5,
+        opacity: 0.9,
+        dashArray: "4, 3",
+        fillOpacity: 0,
+        interactive: false,
+      },
+      standard: {
+        color: "#dae2fd",
+        weight: 1.5,
+        opacity: 0.95,
+        dashArray: null,
+        fillColor: "#4d8eff",
+        fillOpacity: 0.85,
+        interactive: false,
+      },
     },
-    standard: {
-      color: "#dae2fd",
-      weight: 1.5,
-      opacity: 0.95,
-      dashArray: null,
-      fillColor: "#4d8eff",
-      fillOpacity: 0.85,
-      interactive: false,
+    light: {
+      high_stress: {
+        color: "#7a3e00",
+        weight: 2,
+        opacity: 1,
+        dashArray: "4, 3",
+        fillColor: "#b71c1c",
+        fillOpacity: 0.9,
+        interactive: false,
+      },
+      high_stress_outer: {
+        color: "#7a3e00",
+        weight: 1.8,
+        opacity: 1,
+        dashArray: "4, 3",
+        fillOpacity: 0,
+        interactive: false,
+      },
+      standard: {
+        color: "#0b1326",
+        weight: 1.8,
+        opacity: 1,
+        dashArray: null,
+        fillColor: "#0d47a1",
+        fillOpacity: 0.9,
+        interactive: false,
+      },
     },
   };
 
+  function getMarkerPalette() {
+    return MARKER_PALETTES[state.basemapTheme] || MARKER_PALETTES.dark;
+  }
+
+  function applyBasemapMarkerPalette(theme) {
+    state.basemapTheme = theme === "light" ? "light" : "dark";
+    const palette = getMarkerPalette();
+    for (const entry of state.facilityIndex) {
+      const isHigh = entry.facility.risk_tier === "high_stress";
+      const baseStyle = isHigh ? palette.high_stress : palette.standard;
+      if (entry.visualMarker && typeof entry.visualMarker.setStyle === "function") {
+        entry.visualMarker.setStyle(baseStyle);
+      }
+      if (entry.outerRing && typeof entry.outerRing.setStyle === "function") {
+        entry.outerRing.setStyle(palette.high_stress_outer);
+      }
+    }
+  }
+
   const TOOLTIP_OPTIONS = {
-    sticky: true,
+    sticky: false,
+    interactive: true,
     direction: "top",
     offset: [0, -8],
     className: "facility-tooltip",
   };
+
+  function cancelTooltipClose() {
+    if (state.tooltipCloseTimer) {
+      window.clearTimeout(state.tooltipCloseTimer);
+      state.tooltipCloseTimer = null;
+    }
+  }
+
+  function scheduleTooltipClose(marker, delayMs) {
+    cancelTooltipClose();
+    state.tooltipCloseTimer = window.setTimeout(() => {
+      state.tooltipCloseTimer = null;
+      if (marker && typeof marker.closeTooltip === "function") {
+        marker.closeTooltip();
+      }
+    }, delayMs);
+  }
 
   const POPUP_OPTIONS = {
     maxWidth: 340,
     autoPanPaddingTopLeft: L.point(24, 150),
     autoPanPaddingBottomRight: L.point(140, 140),
   };
+
+  function ensureMarkerUnobscured(hitMarker) {
+    if (!state.map || !hitMarker || typeof hitMarker.getLatLng !== "function") return;
+    const mapContainer = state.map.getContainer();
+    if (!mapContainer) return;
+
+    const mapRect = mapContainer.getBoundingClientRect();
+    if (mapRect.width <= 0 || mapRect.height <= 0) return;
+
+    const pt = state.map.latLngToContainerPoint(hitMarker.getLatLng());
+    const markerX = mapRect.left + pt.x;
+    const markerY = mapRect.top + pt.y;
+    const pad = (hitMarker.options.radius || HIT_TARGET_RADIUS) + 10;
+
+    let safeTop = mapRect.top + pad;
+    let safeBottom = mapRect.bottom - pad;
+    let safeLeft = mapRect.left + pad;
+    let safeRight = mapRect.right - pad;
+
+    const filterBar = document.getElementById("facility-filter-bar");
+    if (filterBar) {
+      const rect = filterBar.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && markerX >= rect.left - pad && markerX <= rect.right + pad) {
+        safeTop = Math.max(safeTop, rect.bottom + pad);
+      }
+    }
+
+    const legend = document.getElementById("map-legend");
+    if (legend) {
+      const rect = legend.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && markerX >= rect.left - pad && markerX <= rect.right + pad) {
+        safeBottom = Math.min(safeBottom, rect.top - pad);
+      }
+    }
+
+    const panToolbar = document.getElementById("map-pan-toolbar");
+    if (panToolbar) {
+      const rect = panToolbar.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && markerY >= rect.top - pad && markerY <= rect.bottom + pad) {
+        safeRight = Math.min(safeRight, rect.left - pad);
+      }
+    }
+
+    const topRightControls = mapContainer.querySelector(".leaflet-top.leaflet-right");
+    if (topRightControls) {
+      const rect = topRightControls.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && markerY >= rect.top - pad && markerY <= rect.bottom + pad) {
+        safeRight = Math.min(safeRight, rect.left - pad);
+      }
+    }
+
+    let targetX = markerX;
+    let targetY = markerY;
+
+    if (safeLeft <= safeRight) {
+      if (markerX < safeLeft) targetX = safeLeft;
+      else if (markerX > safeRight) targetX = safeRight;
+    } else {
+      targetX = (mapRect.left + mapRect.right) / 2;
+    }
+
+    if (safeTop <= safeBottom) {
+      if (markerY < safeTop) targetY = safeTop;
+      else if (markerY > safeBottom) targetY = safeBottom;
+    } else {
+      targetY = (safeTop + safeBottom) / 2;
+    }
+
+    const dx = Math.round(markerX - targetX);
+    const dy = Math.round(markerY - targetY);
+    if (dx !== 0 || dy !== 0) {
+      state.map.panBy([dx, dy], { animate: false });
+    }
+  }
 
   function buildUniqueMarkerLabel(facility, labelCounts) {
     const riskLabel =
@@ -965,6 +1134,9 @@
 
     if (!el.dataset.a11yBound) {
       el.dataset.a11yBound = "true";
+      el.addEventListener("focus", () => {
+        ensureMarkerUnobscured(hitMarker);
+      });
       el.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -994,12 +1166,14 @@
 
     const labelCounts = new Map();
 
+    const palette = getMarkerPalette();
+
     state.facilityIndex = facilities.map((facility) => {
       const isHigh = facility.risk_tier === "high_stress";
       const targetLayer = isHigh ? state.highStressLayer : state.standardLayer;
       const visualRadius = computeRadius(facility.population);
       const ariaLabel = buildUniqueMarkerLabel(facility, labelCounts);
-      const baseStyle = isHigh ? MARKER_STYLES.high_stress : MARKER_STYLES.standard;
+      const baseStyle = isHigh ? palette.high_stress : palette.standard;
 
       // 1. Crisp non-interactive Canvas visual marker (dashed stroke for High Stress)
       const visualMarker = L.circleMarker([facility.latitude, facility.longitude], {
@@ -1011,13 +1185,8 @@
       let outerRing = null;
       if (isHigh) {
         outerRing = L.circleMarker([facility.latitude, facility.longitude], {
+          ...palette.high_stress_outer,
           radius: visualRadius + 3.5,
-          color: "#ffc107",
-          weight: 1.5,
-          opacity: 0.9,
-          dashArray: "4, 3",
-          fillOpacity: 0,
-          interactive: false,
         }).addTo(targetLayer);
       }
 
@@ -1034,6 +1203,32 @@
       });
 
       hitMarker.bindTooltip(() => buildTooltipHtml(facility), TOOLTIP_OPTIONS);
+      hitMarker.off("mouseout", hitMarker.closeTooltip, hitMarker);
+      hitMarker.on("mouseover", () => {
+        cancelTooltipClose();
+        if (state.activeTooltipMarker && state.activeTooltipMarker !== hitMarker) {
+          state.activeTooltipMarker.closeTooltip();
+        }
+      });
+      hitMarker.on("mouseout", () => {
+        scheduleTooltipClose(hitMarker, 250);
+      });
+      hitMarker.on("tooltipopen", (e) => {
+        state.activeTooltipMarker = hitMarker;
+        const tipEl = e.tooltip && e.tooltip.getElement();
+        if (tipEl && !tipEl.dataset.hoverBound) {
+          tipEl.dataset.hoverBound = "true";
+          tipEl.addEventListener("mouseenter", cancelTooltipClose);
+          tipEl.addEventListener("mouseleave", () => {
+            scheduleTooltipClose(hitMarker, 200);
+          });
+        }
+      });
+      hitMarker.on("tooltipclose", () => {
+        if (state.activeTooltipMarker === hitMarker) {
+          state.activeTooltipMarker = null;
+        }
+      });
       hitMarker.bindPopup(() => buildPopupHtml(facility), POPUP_OPTIONS);
 
       hitMarker.on("add", () => {
@@ -1223,13 +1418,14 @@
     return Promise.resolve(fallbackCopy(text));
   }
 
-  function flashCopiedFeedback(btnEl, labelEl, originalContent) {
+  function flashCopiedFeedback(btnEl, labelEl, originalContent, announceMessage) {
     btnEl.classList.add("copied");
     if (labelEl) {
       labelEl.textContent = "Copied";
     } else {
       btnEl.innerHTML = `${CHECK_ICON_SVG} Copied`;
     }
+    announce(announceMessage || "Link copied to clipboard");
     window.clearTimeout(btnEl._copyTimer);
     btnEl._copyTimer = window.setTimeout(() => {
       btnEl.classList.remove("copied");
@@ -1343,8 +1539,8 @@
 
       parts.push(
         `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
-          `<td class="col-check"><input type="checkbox" class="compare-checkbox" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
-          `<td class="cell-facility" title="${f.nameTitleEsc}"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</td>` +
+          `<td class="col-check"><input type="checkbox" class="compare-checkbox target-min" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
+          `<th scope="row" class="cell-facility"><button type="button" class="facility-name-btn" data-id="${f.idEsc}" title="Inspect ${f.nameTitleEsc} on map"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</button></th>` +
           `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
           `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
           `<td class="num">${f.populationFmt}</td>` +
@@ -1354,7 +1550,7 @@
           `<td class="num">${f.activeProgramsFmt}</td>` +
           `<td class="num">${f.maxCustodyFmt}</td>` +
           `<td class="num${f.preaClass}">${f.preaIncidentsFmt}</td>` +
-          `<td class="col-action"><button type="button" class="row-copy-btn" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
+          `<td class="col-action"><button type="button" class="row-copy-btn target-min" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
           "</tr>"
       );
     }
@@ -1442,7 +1638,6 @@
     if (compareTrayTitleEl) {
       compareTrayTitleEl.textContent = `COMPARE (${count} / ${MAX_COMPARE})`;
     }
-    compareCardsGridEl.style.gridTemplateColumns = `repeat(${count}, minmax(195px, 1fr))`;
 
     compareCardsGridEl.innerHTML = state.compareIds
       .map((id) => {
@@ -1457,11 +1652,11 @@
           `<div class="compare-card" data-id="${escapeHtml(f.id)}">` +
           '<div class="compare-card-top">' +
           "<div>" +
-          `<div class="compare-card-name" data-focus-id="${escapeHtml(f.id)}" title="Center map on facility">${escapeHtml(formatTitleCase(f.name))}</div>` +
+          `<button type="button" class="compare-card-name" data-focus-id="${escapeHtml(f.id)}" title="Center map on facility">${escapeHtml(formatTitleCase(f.name))}</button>` +
           `<div class="compare-card-sub">${escapeHtml(formatTitleCase(f.jurisdiction))} &middot; ${escapeHtml(f.stateAbbr)}</div>` +
           flagNote +
           "</div>" +
-          `<button type="button" class="compare-remove-btn" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
+          `<button type="button" class="compare-remove-btn target-min" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
           "</div>" +
           '<div class="compare-metrics-grid">' +
           `<div class="compare-metric"><span class="compare-metric-label">Pop</span><span class="compare-metric-val">${formatNumber(f.population)}</span></div>` +
@@ -1584,7 +1779,7 @@
         state.directoryWindow.start = 0;
         state.directoryWindow.end = 0;
         listEl.innerHTML =
-          '<p class="directory-empty">No facilities match the current filters.</p>';
+          '<li class="directory-empty-item"><p class="directory-empty">No facilities match the current filters.</p></li>';
       }
       return;
     }
@@ -1616,7 +1811,7 @@
     const parts = [];
     if (startIdx > 0) {
       parts.push(
-        `<div class="directory-spacer" aria-hidden="true" style="height:${startIdx * DIRECTORY_ITEM_STRIDE}px"></div>`
+        `<li class="directory-spacer" aria-hidden="true" style="height:${startIdx * DIRECTORY_ITEM_STRIDE}px"></li>`
       );
     }
 
@@ -1625,19 +1820,21 @@
       const badgeClass = f.isHighStress ? "risk-badge-high" : "risk-badge-standard";
       const badgeText = f.isHighStress ? "High Stress" : "Standard";
       parts.push(
-        `<button type="button" class="directory-item" role="listitem" data-id="${f.idEsc}">` +
+        '<li class="directory-list-item">' +
+          `<button type="button" class="directory-item" data-id="${f.idEsc}">` +
           '<span class="directory-item-header">' +
           `<span class="directory-item-name" title="${f.nameEsc}">${f.nameEsc}</span>` +
           `<span class="risk-badge ${badgeClass}">${badgeText}</span>` +
           "</span>" +
           `<span class="directory-item-meta">${f.directoryMetaHtml}</span>` +
-          "</button>"
+          "</button>" +
+          "</li>"
       );
     }
 
     if (endIdx < total) {
       parts.push(
-        `<div class="directory-spacer" aria-hidden="true" style="height:${(total - endIdx) * DIRECTORY_ITEM_STRIDE}px"></div>`
+        `<li class="directory-spacer" aria-hidden="true" style="height:${(total - endIdx) * DIRECTORY_ITEM_STRIDE}px"></li>`
       );
     }
 
@@ -1660,18 +1857,31 @@
   }
 
   function toggleCompare(id, checked) {
-    if (!state.facilityById.has(id)) return;
+    const facility = state.facilityById.get(id);
+    if (!facility) return;
     const idx = state.compareIds.indexOf(id);
+    let action = null;
     if (checked) {
       if (idx === -1 && state.compareIds.length < MAX_COMPARE) {
         state.compareIds.push(id);
+        action = "added";
       }
     } else if (idx !== -1) {
       state.compareIds.splice(idx, 1);
+      action = "removed";
     }
     renderCompareTray();
     syncCompareCheckboxes();
     syncUrlState();
+    if (action === "added") {
+      announce(
+        `Added ${formatTitleCase(facility.name)} to comparison. ${state.compareIds.length} of ${MAX_COMPARE} facilities selected.`
+      );
+    } else if (action === "removed") {
+      announce(
+        `Removed ${formatTitleCase(facility.name)} from comparison. ${state.compareIds.length} of ${MAX_COMPARE} facilities selected.`
+      );
+    }
   }
 
   function setFacilityDrawerOpen(open, syncUrl, skipRender) {
@@ -1695,7 +1905,115 @@
     }
   }
 
-  function closeExportMenu() {
+  function createMenuController({ triggerEl, menuEl, itemSelector }) {
+    if (!triggerEl || !menuEl) {
+      return {
+        isOpen: () => false,
+        open: () => {},
+        close: () => {},
+      };
+    }
+
+    function getEnabledItems() {
+      return Array.from(menuEl.querySelectorAll(itemSelector)).filter(
+        (item) => !item.disabled && item.getAttribute("aria-disabled") !== "true"
+      );
+    }
+
+    function isOpen() {
+      return menuEl.classList.contains("open");
+    }
+
+    function focusItem(index) {
+      const items = getEnabledItems();
+      if (!items.length) return;
+      const safeIndex = ((index % items.length) + items.length) % items.length;
+      items[safeIndex].focus();
+    }
+
+    function open(focusMode) {
+      menuEl.classList.add("open");
+      triggerEl.setAttribute("aria-expanded", "true");
+      const items = getEnabledItems();
+      if (!items.length) return;
+      if (focusMode === "last") {
+        items[items.length - 1].focus();
+      } else {
+        items[0].focus();
+      }
+    }
+
+    function close(options) {
+      const wasOpen = isOpen();
+      menuEl.classList.remove("open");
+      triggerEl.setAttribute("aria-expanded", "false");
+      if (wasOpen && options && options.restoreFocus) {
+        triggerEl.focus();
+      }
+    }
+
+    triggerEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (isOpen()) {
+        close({ restoreFocus: false });
+      } else {
+        open("first");
+      }
+    });
+
+    triggerEl.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open("first");
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        open("last");
+      } else if (e.key === "Escape" && isOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        close({ restoreFocus: true });
+      }
+    });
+
+    menuEl.addEventListener("keydown", (e) => {
+      const items = getEnabledItems();
+      const currentIdx = items.indexOf(document.activeElement);
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        focusItem(currentIdx === -1 ? 0 : currentIdx + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        focusItem(currentIdx === -1 ? items.length - 1 : currentIdx - 1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        focusItem(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        focusItem(items.length - 1);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close({ restoreFocus: true });
+      } else if (e.key === "Tab") {
+        close({ restoreFocus: false });
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (isOpen() && !menuEl.contains(e.target) && !triggerEl.contains(e.target)) {
+        close({ restoreFocus: false });
+      }
+    });
+
+    return { isOpen, open, close };
+  }
+
+  function closeExportMenu(options) {
+    if (state.exportMenuController) {
+      state.exportMenuController.close(options);
+      return;
+    }
     const exportCsvMenu = document.getElementById("export-csv-menu");
     const drawerExportBtn = document.getElementById("drawer-export-csv-btn");
     if (exportCsvMenu) exportCsvMenu.classList.remove("open");
@@ -1804,6 +2122,10 @@
   function closeAutocomplete() {
     const listEl = document.getElementById("facility-autocomplete");
     const searchInput = document.getElementById("search-input");
+    if (state.autocompleteAnnounceTimer) {
+      window.clearTimeout(state.autocompleteAnnounceTimer);
+      state.autocompleteAnnounceTimer = null;
+    }
     state.autocompleteResults = [];
     state.autocompleteActiveIndex = -1;
     if (listEl) {
@@ -1812,21 +2134,32 @@
     }
     if (searchInput) {
       searchInput.setAttribute("aria-expanded", "false");
+      searchInput.removeAttribute("aria-activedescendant");
     }
   }
 
   function updateAutocompleteHighlight() {
     const listEl = document.getElementById("facility-autocomplete");
+    const searchInput = document.getElementById("search-input");
     if (!listEl) return;
     const items = listEl.querySelectorAll(".autocomplete-item");
+    let activeId = "";
     items.forEach((item, idx) => {
       const isActive = idx === state.autocompleteActiveIndex;
       item.classList.toggle("is-active", isActive);
       item.setAttribute("aria-selected", String(isActive));
       if (isActive) {
+        activeId = item.id;
         item.scrollIntoView({ block: "nearest" });
       }
     });
+    if (searchInput) {
+      if (activeId) {
+        searchInput.setAttribute("aria-activedescendant", activeId);
+      } else {
+        searchInput.removeAttribute("aria-activedescendant");
+      }
+    }
   }
 
   function selectAutocompleteFacility(entry) {
@@ -1907,24 +2240,41 @@
     const results = [...prefixMatches, ...nameMatches, ...stateMatches].slice(0, 8);
     state.autocompleteResults = results;
     state.autocompleteActiveIndex = -1;
+    searchInput.removeAttribute("aria-activedescendant");
+
+    if (state.autocompleteAnnounceTimer) {
+      window.clearTimeout(state.autocompleteAnnounceTimer);
+      state.autocompleteAnnounceTimer = null;
+    }
 
     if (!results.length) {
       closeAutocomplete();
+      const trimmed = rawQuery.trim();
+      state.autocompleteAnnounceTimer = window.setTimeout(() => {
+        state.autocompleteAnnounceTimer = null;
+        announce(`No matching facilities found for ${trimmed}.`);
+      }, 250);
       return;
     }
 
     listEl.innerHTML = results
       .map((entry, idx) => {
         const f = entry.facility;
-        const dotClass = f.risk_tier === "high_stress" ? "is-high" : "is-standard";
+        const isHigh = f.risk_tier === "high_stress";
+        const dotClass = isHigh ? "is-high" : "is-standard";
+        const tierBadgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
+        const tierLabel = isHigh ? "High Stress" : "Standard";
         const dupMeta = isFlaggedDuplicate(f) ? " &middot; Unverified Duplicate" : "";
         return `
-          <li class="autocomplete-item" role="option" aria-selected="false" data-idx="${idx}">
+          <li id="autocomplete-option-${idx}" class="autocomplete-item" role="option" aria-selected="false" data-idx="${idx}">
             <div class="autocomplete-main">
               <span class="autocomplete-name">${escapeHtml(f.name)}</span>
               <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}${dupMeta}</span>
             </div>
-            <span class="autocomplete-dot ${dotClass}" aria-hidden="true"></span>
+            <span class="autocomplete-tier">
+              <span class="autocomplete-dot ${dotClass}" aria-hidden="true"></span>
+              <span class="risk-badge ${tierBadgeClass}">${tierLabel}</span>
+            </span>
           </li>
         `;
       })
@@ -1932,6 +2282,14 @@
 
     listEl.classList.remove("is-hidden");
     searchInput.setAttribute("aria-expanded", "true");
+
+    const matchCount = results.length;
+    state.autocompleteAnnounceTimer = window.setTimeout(() => {
+      state.autocompleteAnnounceTimer = null;
+      announce(
+        `${matchCount} matching ${matchCount === 1 ? "facility" : "facilities"} available. Use Up and Down arrow keys to navigate.`
+      );
+    }, 250);
   }
 
   function fitToResults() {
@@ -2280,10 +2638,9 @@
     }
 
     if (autocompleteList) {
-      autocompleteList.addEventListener("mousedown", (e) => {
+      autocompleteList.addEventListener("click", (e) => {
         const item = e.target.closest(".autocomplete-item");
         if (!item) return;
-        e.preventDefault();
         const idx = Number(item.dataset.idx);
         const chosen = state.autocompleteResults[idx];
         if (chosen) {
@@ -2443,7 +2800,7 @@
       });
     }
 
-    document.querySelectorAll("#facility-table thead th.sortable").forEach((th) => {
+    document.querySelectorAll("#facility-table thead th[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
         const key = th.getAttribute("data-sort");
         if (!VALID_SORT_KEYS.has(key)) return;
@@ -2460,6 +2817,8 @@
           state.tableDirty = true;
         }
         syncUrlState();
+        const label = (th.querySelector(".sort-btn") || th).textContent.replace(/[\u25b2\u25bc\u2195]/g, "").trim();
+        announce(`Sorted facilities by ${label}, ${state.sortDir === "asc" ? "ascending" : "descending"}.`);
       });
     });
 
@@ -2469,13 +2828,29 @@
         if (copyBtn) {
           e.stopPropagation();
           const fid = copyBtn.getAttribute("data-id");
+          const facility = state.facilityById.get(fid);
           const shareUrl = buildShareUrl(fid);
+          const msg = facility
+            ? `Copied shareable link for ${formatTitleCase(facility.name)}.`
+            : "Copied shareable facility link.";
           copyTextToClipboard(shareUrl).then(() => {
-            flashCopiedFeedback(copyBtn, null, LINK_ICON_SVG);
+            flashCopiedFeedback(copyBtn, null, LINK_ICON_SVG, msg);
           });
           return;
         }
         if (e.target.closest(".col-check")) {
+          return;
+        }
+        const nameBtn = e.target.closest(".facility-name-btn");
+        if (nameBtn) {
+          state.lastTriggerEl = nameBtn;
+          state.shouldFocusPopup = true;
+          selectFacility(nameBtn.getAttribute("data-id"), {
+            panMap: true,
+            openPopup: true,
+            scrollRow: false,
+            syncUrl: true,
+          });
           return;
         }
         const row = e.target.closest("tr[data-id]");
@@ -2506,6 +2881,8 @@
         }
         const nameEl = e.target.closest("[data-focus-id]");
         if (nameEl) {
+          state.lastTriggerEl = nameEl;
+          state.shouldFocusPopup = true;
           selectFacility(nameEl.getAttribute("data-focus-id"), {
             panMap: true,
             openPopup: true,
@@ -2522,6 +2899,7 @@
         renderCompareTray();
         syncCompareCheckboxes();
         syncUrlState();
+        announce("Cleared all facilities from comparison.");
       });
     }
 
@@ -2530,7 +2908,12 @@
         const shareUrl = buildShareUrl();
         const label = toolbarCopyLinkBtn.querySelector("span");
         copyTextToClipboard(shareUrl).then(() => {
-          flashCopiedFeedback(toolbarCopyLinkBtn, label, "Copy Link");
+          flashCopiedFeedback(
+            toolbarCopyLinkBtn,
+            label,
+            "Copy Link",
+            "Shareable view link copied to clipboard."
+          );
         });
       });
     }
@@ -2540,22 +2923,27 @@
         const shareUrl = buildShareUrl();
         const label = compareCopyLinkBtn.querySelector("span");
         copyTextToClipboard(shareUrl).then(() => {
-          flashCopiedFeedback(compareCopyLinkBtn, label, "Copy Link");
+          flashCopiedFeedback(
+            compareCopyLinkBtn,
+            label,
+            "Copy Link",
+            "Comparison link copied to clipboard."
+          );
         });
       });
     }
 
     if (drawerExportCsvBtn && exportCsvMenu) {
-      drawerExportCsvBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const isOpen = exportCsvMenu.classList.toggle("open");
-        drawerExportCsvBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      state.exportMenuController = createMenuController({
+        triggerEl: drawerExportCsvBtn,
+        menuEl: exportCsvMenu,
+        itemSelector: ".export-menu-item",
       });
     }
 
     if (exportAllCsvBtn) {
       exportAllCsvBtn.addEventListener("click", () => {
-        closeExportMenu();
+        closeExportMenu({ restoreFocus: true });
         exportFilteredCsv();
       });
     }
@@ -2563,7 +2951,7 @@
     if (exportComparedCsvBtn) {
       exportComparedCsvBtn.addEventListener("click", () => {
         if (state.compareIds.length === 0) return;
-        closeExportMenu();
+        closeExportMenu({ restoreFocus: true });
         const comparedRows = state.compareIds
           .map((id) => state.facilityById.get(id))
           .filter(Boolean);
@@ -2573,18 +2961,6 @@
         );
       });
     }
-
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest(".export-menu-wrap")) {
-        closeExportMenu();
-      }
-    });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        closeExportMenu();
-      }
-    });
 
     window.addEventListener("resize", () => {
       if (state.map) {
