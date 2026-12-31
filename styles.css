@@ -459,6 +459,18 @@ body {
   margin-top: 2px;
 }
 
+.provenance-source-link {
+  color: var(--primary);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.provenance-source-link:hover,
+.provenance-source-link:focus-visible {
+  color: var(--on-surface);
+}
+
 /* Diverging Coefficient Bar Chart */
 .chart-card {
   background: var(--surface-low);

@@ -16,8 +16,6 @@ FACILITIES_PATH = ROOT / "data" / "facilities.json"
 
 MAX_RAW_BYTES = 95_000
 MAX_GZIP_BYTES = 25_000
-EXPECTED_TOTAL_FACILITIES = 498
-EXPECTED_TIER_COUNTS = {"high_stress": 272, "standard": 226}
 
 HTML_VOID_ELEMENTS = frozenset(
     {
@@ -116,10 +114,43 @@ def _check_html_structure(html_text: str, index_path: Path) -> None:
     )
 
 
+def _load_manifest_expectations(manifest_path: Path) -> tuple[int, dict[str, int]]:
+    assert manifest_path.is_file(), f"Missing data manifest: {manifest_path}"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert isinstance(manifest, dict), "data/data_manifest.json must be a JSON object"
+
+    expected_total = manifest.get("total_facilities")
+    assert (
+        isinstance(expected_total, int)
+        and not isinstance(expected_total, bool)
+        and expected_total > 0
+    ), f"Invalid total_facilities in {manifest_path.name}: {expected_total!r}"
+
+    expected_tiers = manifest.get("tier_counts")
+    assert isinstance(expected_tiers, dict), (
+        f"Invalid tier_counts in {manifest_path.name}: {expected_tiers!r}"
+    )
+    expected_keys = {"high_stress", "standard"}
+    assert set(expected_tiers.keys()) == expected_keys, (
+        f"tier_counts keys in {manifest_path.name} must be {sorted(expected_keys)}, "
+        f"got {sorted(expected_tiers.keys())}"
+    )
+    for tier, count in expected_tiers.items():
+        assert isinstance(count, int) and not isinstance(count, bool) and count >= 0, (
+            f"Invalid tier_counts[{tier!r}] in {manifest_path.name}: {count!r}"
+        )
+    assert sum(expected_tiers.values()) == expected_total, (
+        f"Sum of tier_counts ({sum(expected_tiers.values())}) != "
+        f"total_facilities ({expected_total}) in {manifest_path.name}"
+    )
+    return expected_total, expected_tiers
+
+
 def verify(root: Path = ROOT) -> None:
     index_path = root / "index.html"
     app_js_path = root / "app.js"
     facilities_path = root / "data" / "facilities.json"
+    manifest_path = root / "data" / "data_manifest.json"
 
     raw_html = index_path.read_bytes()
     raw_size = len(raw_html)
@@ -147,19 +178,20 @@ def verify(root: Path = ROOT) -> None:
     )
     assert not re.search(r"preferCanvas\s*:\s*false", app_js), "Found preferCanvas: false in app.js"
 
-    # 5. Structured JSON facility dataset integrity
+    # 5. Structured JSON facility dataset integrity (validated against data_manifest.json)
+    expected_total, expected_tier_counts = _load_manifest_expectations(manifest_path)
     facilities = json.loads(facilities_path.read_text(encoding="utf-8"))
     assert isinstance(facilities, list), "data/facilities.json must be a JSON array"
-    assert len(facilities) == EXPECTED_TOTAL_FACILITIES, (
-        f"Expected {EXPECTED_TOTAL_FACILITIES} facilities, found {len(facilities)}"
+    assert len(facilities) == expected_total, (
+        f"Expected {expected_total} facilities (from data_manifest.json), found {len(facilities)}"
     )
     tier_counts = {"high_stress": 0, "standard": 0}
     for idx, rec in enumerate(facilities):
         tier = rec.get("risk_tier")
         assert tier in tier_counts, f"Invalid risk_tier at {idx}: {tier!r}"
         tier_counts[tier] += 1
-    assert tier_counts == EXPECTED_TIER_COUNTS, (
-        f"Tier counts {tier_counts} != expected {EXPECTED_TIER_COUNTS}"
+    assert tier_counts == expected_tier_counts, (
+        f"Tier counts {tier_counts} != expected {expected_tier_counts} (from data_manifest.json)"
     )
 
     # 6. Zero eager jQuery popup DOM parsing
