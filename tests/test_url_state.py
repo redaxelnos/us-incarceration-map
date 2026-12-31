@@ -195,7 +195,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
         try:
             url = (
                 f"{self.base_url}?state=TEXAS&tier=high_stress&minOccupancy=100"
-                "&lat=31.9686&lng=-99.9018&zoom=6"
+                "&verification=all&lat=31.9686&lng=-99.9018&zoom=6"
             )
             page.goto(url, wait_until="domcontentloaded")
             self._wait_for_app_ready(page)
@@ -212,6 +212,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
                 "minOccupancy",
                 "programs",
                 "minPrea",
+                "verification",
             ):
                 self.assertNotIn(key, qs_after_filter_reset)
             # Viewport should still be persisted until map view is reset.
@@ -236,7 +237,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
         try:
             bad_url = (
                 f"{self.base_url}?state=ATLANTIS&tier=unknown&jurisdiction=PRIVATE"
-                "&psych=maybe&minOccupancy=999&programs=99&minPrea=-5"
+                "&psych=maybe&minOccupancy=999&programs=99&minPrea=-5&verification=bogus"
                 "&lat=999&lng=-999&zoom=99"
             )
             page.goto(bad_url, wait_until="domcontentloaded")
@@ -256,7 +257,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
                 }"""
             )
             self.assertEqual(console_errors, [])
-            self.assertEqual(result["filteredCount"], 498)
+            self.assertEqual(result["filteredCount"], 359)
             self.assertEqual(
                 result["filters"],
                 {
@@ -268,6 +269,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
                     "minOccupancy": 0,
                     "programs": "all",
                     "minPrea": 0,
+                    "verification": "verified",
                 },
             )
             self.assertLess(abs(result["center"]["lat"] - DEFAULT_LAT), 0.05)
