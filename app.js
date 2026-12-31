@@ -56,10 +56,14 @@
   ]);
 
   const LINK_ICON_SVG =
-    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>' +
-    '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>' +
-    "</svg>";
+    '<svg width="13" height="13" aria-hidden="true"><use href="#icon-link"></use></svg>';
+
+  const TABLE_ROW_HEIGHT = 34;
+  const TABLE_OVERSCAN = 8;
+  const TABLE_DEFAULT_VIEWPORT_HEIGHT = 260;
+  const DIRECTORY_ITEM_STRIDE = 60;
+  const DIRECTORY_OVERSCAN = 6;
+  const DIRECTORY_DEFAULT_VIEWPORT_HEIGHT = 280;
 
   const CHECK_ICON_SVG =
     '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -70,6 +74,8 @@
     facilities: [],
     facilityIndex: [],
     filtered: [],
+    sortedFiltered: [],
+    directoryFacilities: [],
     facilityById: new Map(),
     markerById: new Map(),
     manifest: null,
@@ -91,10 +97,15 @@
     activeFacilityId: null,
     compareIds: [],
     drawerOpen: true,
+    tableDirty: false,
+    renderTableCount: 0,
+    tableWindow: { start: -1, end: -1 },
+    directoryWindow: { start: -1, end: -1 },
     autocompleteResults: [],
     autocompleteActiveIndex: -1,
     filters: {
       query: "",
+      verification: "verified",
       state: "all",
       tier: "all",
       jurisdiction: "all",
@@ -136,8 +147,28 @@
     return Number(num).toFixed(1);
   }
 
+  function isFlaggedDuplicate(facility) {
+    return Boolean(facility && facility.metrics_status === "unverified_duplicate_join");
+  }
+
   function enrichFacilities(rawFacilities) {
     const seenIds = new Set();
+    const groupSizes = new Map();
+    const groupStates = new Map();
+
+    for (const raw of rawFacilities) {
+      if (raw.collision_group_id) {
+        const gid = raw.collision_group_id;
+        groupSizes.set(gid, (groupSizes.get(gid) || 0) + 1);
+        if (!groupStates.has(gid)) {
+          groupStates.set(gid, new Set());
+        }
+        if (raw.state) {
+          groupStates.get(gid).add(raw.state);
+        }
+      }
+    }
+
     state.facilityById.clear();
     return rawFacilities.map((raw, idx) => {
       const stateAbbr = getStateAbbr(raw.state);
@@ -150,10 +181,65 @@
       }
       seenIds.add(id);
 
+      const gid = raw.collision_group_id || null;
+      const collisionGroupSize = gid ? groupSizes.get(gid) || 1 : 1;
+      const collisionStateCount = gid && groupStates.has(gid) ? groupStates.get(gid).size : 1;
+      const flagged = isFlaggedDuplicate(raw);
+      const nameTitle = formatTitleCase(raw.name);
+      const idEsc = escapeHtml(id);
+      const nameEsc = escapeHtml(raw.name);
+      const nameTitleEsc = escapeHtml(nameTitle);
+      const stateEsc = escapeHtml(raw.state);
+      const stateTitleEsc = escapeHtml(formatTitleCase(raw.state));
+      const stateAbbrEsc = escapeHtml(stateAbbr);
+      const jurisdictionEsc = escapeHtml(raw.jurisdiction);
+      const jurisdictionTitleEsc = escapeHtml(formatTitleCase(raw.jurisdiction));
+      const populationFmt = formatNumber(raw.population);
+      const occupancyFmt = `${formatFixed1(raw.occupancy)}%`;
+      const staffRatioFmt = formatFixed1(raw.staff_ratio);
+      const activeProgramsFmt = formatNumber(raw.active_programs);
+      const maxCustodyFmt = `${formatFixed1(raw.max_custody)}%`;
+      const preaIncidentsFmt = formatNumber(raw.prea_incidents);
+      const psychText = raw.psychiatric_unit ? "Yes" : "No";
+      const psychClass = raw.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
+      const preaClass = raw.prea_incidents >= 12 ? " cell-prea-high" : "";
+      const isHighStress = raw.risk_tier === "high_stress";
+      const tableFlagBadgeHtml = flagged
+        ? `<span class="metric-flag-badge" title="Unverified duplicate metrics: identical values shared across ${formatNumber(collisionGroupSize)} facilities in the source export (${escapeHtml(gid || "")}).">Unverified Duplicate</span>`
+        : "";
+      const directoryFlagBadgeHtml = flagged
+        ? ' <span class="metric-flag-badge">Unverified Duplicate</span>'
+        : "";
+
       const enriched = Object.assign({}, raw, {
         id,
         idx,
         stateAbbr,
+        collisionGroupSize,
+        collisionStateCount,
+        collisionCrossState: collisionStateCount > 1,
+        isFlagged: flagged,
+        idEsc,
+        nameTitle,
+        nameEsc,
+        nameTitleEsc,
+        stateEsc,
+        stateTitleEsc,
+        stateAbbrEsc,
+        jurisdictionEsc,
+        jurisdictionTitleEsc,
+        populationFmt,
+        occupancyFmt,
+        staffRatioFmt,
+        activeProgramsFmt,
+        maxCustodyFmt,
+        preaIncidentsFmt,
+        psychText,
+        psychClass,
+        preaClass,
+        isHighStress,
+        tableFlagBadgeHtml,
+        directoryMetaHtml: `${stateEsc} &middot; ${jurisdictionEsc} &middot; Pop ${populationFmt} &middot; PREA ${preaIncidentsFmt}${directoryFlagBadgeHtml}`,
       });
       state.facilityById.set(id, enriched);
       return enriched;
@@ -188,15 +274,34 @@
     const total = manifest.total_facilities;
     const highCount = manifest.tier_counts.high_stress;
     const standardCount = manifest.tier_counts.standard;
+    const collisionSummary = manifest.metric_collision_summary || {};
+    const verifiedCount =
+      typeof collisionSummary.verified_facilities === "number"
+        ? collisionSummary.verified_facilities
+        : total;
+    const flaggedCount =
+      typeof collisionSummary.flagged_facilities === "number"
+        ? collisionSummary.flagged_facilities
+        : 0;
 
     const subtitleEl = document.getElementById("manifest-subtitle");
     if (subtitleEl) {
-      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
+      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged) \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
     }
 
     const countsEl = document.getElementById("manifest-counts");
     if (countsEl) {
-      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(highCount)} High Stress, ${formatNumber(standardCount)} Standard)`;
+      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged)`;
+    }
+
+    const verificationSelect = document.getElementById("filter-verification");
+    if (verificationSelect) {
+      const verifiedOpt = verificationSelect.querySelector('option[value="verified"]');
+      const allOpt = verificationSelect.querySelector('option[value="all"]');
+      const flaggedOpt = verificationSelect.querySelector('option[value="flagged"]');
+      if (verifiedOpt) verifiedOpt.textContent = `Metrics: Verified Only (${formatNumber(verifiedCount)})`;
+      if (allOpt) allOpt.textContent = `Metrics: All Mapped (${formatNumber(total)})`;
+      if (flaggedOpt) flaggedOpt.textContent = `Metrics: Flagged Duplicates (${formatNumber(flaggedCount)})`;
     }
 
     const legendHighEl = document.getElementById("legend-high-label");
@@ -243,6 +348,10 @@
       const notes = manifest.methodology_notes || {};
       methodologyEl.innerHTML = `
         <ul class="provenance-meta-list">
+          <li class="provenance-meta-warning">
+            <span class="provenance-meta-label">Duplicate Metric Disclosure</span>
+            <span class="provenance-meta-value">${escapeHtml(notes.duplicate_metrics || "")}</span>
+          </li>
           ${sourcesHtml}
           <li>
             <span class="provenance-meta-label">Sample Counts (Mapped vs. Regression)</span>
@@ -724,6 +833,9 @@
     const isHigh = facility.risk_tier === "high_stress";
     const tierLabel = isHigh ? "High Stress" : "Standard";
     const tierClass = isHigh ? "tooltip-tier-high" : "tooltip-tier-standard";
+    const flagLine = isFlaggedDuplicate(facility)
+      ? `<div class="tooltip-flag">Unverified duplicate metrics (${formatNumber(facility.collisionGroupSize)} facilities share values)</div>`
+      : "";
 
     return `
       <div class="tooltip-title">${escapeHtml(facility.name)}</div>
@@ -731,11 +843,13 @@
         ${escapeHtml(facility.state)} &middot; <span class="${tierClass}">${tierLabel}</span> &middot;
         Pop: ${formatNumber(facility.population)} &middot; PREA: ${formatNumber(facility.prea_incidents)}
       </div>
+      ${flagLine}
     `;
   }
 
   function buildPopupHtml(facility) {
     const isHigh = facility.risk_tier === "high_stress";
+    const flagged = isFlaggedDuplicate(facility);
     const eyebrowClass = isHigh ? "is-high" : "is-standard";
     const riskBadgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
     const riskLabel = isHigh ? "High Stress / PREA Concern" : "Standard Facility";
@@ -745,6 +859,19 @@
       facility.population > 0
         ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
         : "0.00";
+    const verificationBadge = flagged
+      ? '<span class="risk-badge risk-badge-flagged">Unverified Duplicate</span>'
+      : '<span class="risk-badge risk-badge-verified">Verified Metrics</span>';
+    const warningBanner = flagged
+      ? `<div class="popup-warning-banner" role="note">
+          <strong>Unverified duplicate metrics (${escapeHtml(facility.collision_group_id || "")}):</strong>
+          Metrics are shared identically across ${formatNumber(facility.collisionGroupSize)} mapped facilities${
+          facility.collisionCrossState
+            ? ` in ${formatNumber(facility.collisionStateCount)} states`
+            : ""
+        } from the source export. Verify with agency records before citing.
+        </div>`
+      : "";
 
     return `
       <div class="facility-popup">
@@ -755,8 +882,10 @@
           <h3 class="popup-title">${escapeHtml(facility.name)}</h3>
           <div class="popup-risk-row">
             <span class="risk-badge ${riskBadgeClass}">${riskLabel}</span>
+            ${verificationBadge}
           </div>
         </div>
+        ${warningBanner}
         <div class="popup-grid">
           <div class="popup-tile">
             <div class="popup-tile-label">Population</div>
@@ -1237,6 +1366,9 @@
     const facId = overrideFacilityId !== undefined ? overrideFacilityId : state.activeFacilityId;
     if (facId) params.set("facility", facId);
     if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    if (state.filters.verification !== "verified") {
+      params.set("verification", state.filters.verification);
+    }
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
@@ -1249,6 +1381,9 @@
     const params = new URLSearchParams();
     if (state.activeFacilityId) params.set("facility", state.activeFacilityId);
     if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    if (state.filters.verification !== "verified") {
+      params.set("verification", state.filters.verification);
+    }
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
@@ -1302,70 +1437,168 @@
     }, 1600);
   }
 
-  function renderTable() {
-    const tbodyEl = document.getElementById("facility-tbody");
+  function updateTableMetadata() {
     const rowCountEl = document.getElementById("drawer-row-count");
     const exportAllCountEl = document.getElementById("export-all-count");
     const exportAllBtn = document.getElementById("export-all-csv-btn");
-    if (!tbodyEl) return;
 
-    const sorted = getSortedFacilities(state.filtered);
-    const compareSet = new Set(state.compareIds);
-    const atLimit = state.compareIds.length >= MAX_COMPARE;
-
-    if (sorted.length === 0) {
-      tbodyEl.innerHTML =
-        '<tr><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
-    } else {
-      const rowsHtml = new Array(sorted.length);
-      for (let i = 0; i < sorted.length; i++) {
-        const f = sorted[i];
-        const isChecked = compareSet.has(f.id);
-        const isDisabled = !isChecked && atLimit;
-        const isActive = f.id === state.activeFacilityId;
-        const preaClass = f.prea_incidents >= 12 ? " cell-prea-high" : "";
-        const psychClass = f.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
-        const checkboxTitle = isDisabled
-          ? "Maximum 4 facilities can be compared"
-          : isChecked
-          ? "Remove from comparison"
-          : "Add to comparison";
-
-        rowsHtml[i] =
-          `<tr data-id="${escapeHtml(f.id)}"${isActive ? ' class="active-row"' : ""}>` +
-          `<td class="col-check"><input type="checkbox" class="compare-checkbox target-min" data-id="${escapeHtml(f.id)}" aria-label="Compare ${escapeHtml(formatTitleCase(f.name))}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
-          `<th scope="row" class="cell-facility"><button type="button" class="facility-name-btn" data-id="${escapeHtml(f.id)}" title="Inspect ${escapeHtml(formatTitleCase(f.name))} on map">${escapeHtml(formatTitleCase(f.name))}</button></th>` +
-          `<td class="cell-muted" title="${escapeHtml(formatTitleCase(f.state))}">${escapeHtml(f.stateAbbr)}</td>` +
-          `<td class="cell-muted">${escapeHtml(formatTitleCase(f.jurisdiction))}</td>` +
-          `<td class="num">${formatNumber(f.population)}</td>` +
-          `<td class="num">${formatFixed1(f.occupancy)}%</td>` +
-          `<td class="num">${formatFixed1(f.staff_ratio)}</td>` +
-          `<td class="${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</td>` +
-          `<td class="num">${formatNumber(f.active_programs)}</td>` +
-          `<td class="num">${formatFixed1(f.max_custody)}%</td>` +
-          `<td class="num${preaClass}">${formatNumber(f.prea_incidents)}</td>` +
-          `<td class="col-action"><button type="button" class="row-copy-btn target-min" data-id="${escapeHtml(f.id)}" title="Copy direct link to this facility" aria-label="Copy link to ${escapeHtml(formatTitleCase(f.name))}">${LINK_ICON_SVG}</button></td>` +
-          "</tr>";
-      }
-      tbodyEl.innerHTML = rowsHtml.join("");
-    }
+    state.sortedFiltered = getSortedFacilities(state.filtered);
+    const totalFiltered = state.sortedFiltered.length;
 
     if (rowCountEl) {
-      if (state.filtered.length === state.facilities.length) {
-        rowCountEl.textContent = `${formatNumber(state.facilities.length)} Verified Facilities`;
+      const total = state.facilities.length;
+      const shown = state.filtered.length;
+      let flaggedShown = 0;
+      for (const f of state.filtered) {
+        if (isFlaggedDuplicate(f)) flaggedShown += 1;
+      }
+      const verifiedShown = shown - flaggedShown;
+
+      if (shown === 0) {
+        rowCountEl.textContent = `0 / ${formatNumber(total)} Mapped Facilities`;
+      } else if (shown === total) {
+        rowCountEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
+      } else if (flaggedShown === 0) {
+        rowCountEl.textContent = `${formatNumber(verifiedShown)} Verified / ${formatNumber(total)} Mapped Facilities`;
+      } else if (verifiedShown === 0) {
+        rowCountEl.textContent = `${formatNumber(flaggedShown)} Flagged / ${formatNumber(total)} Mapped Facilities`;
       } else {
-        rowCountEl.textContent = `${formatNumber(state.filtered.length)} / ${formatNumber(state.facilities.length)} Verified Facilities`;
+        rowCountEl.textContent = `${formatNumber(shown)} / ${formatNumber(total)} Mapped (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
       }
     }
 
     if (exportAllCountEl) {
-      exportAllCountEl.textContent = `${formatNumber(sorted.length)} ${sorted.length === 1 ? "row" : "rows"}`;
+      exportAllCountEl.textContent = `${formatNumber(totalFiltered)} ${totalFiltered === 1 ? "row" : "rows"}`;
     }
     if (exportAllBtn) {
-      exportAllBtn.disabled = sorted.length === 0;
+      exportAllBtn.disabled = totalFiltered === 0;
     }
 
     updateSortHeaders();
+  }
+
+  function renderTableWindow(force) {
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (!tbodyEl) return;
+
+    const sorted = state.sortedFiltered;
+    const total = sorted.length;
+
+    if (total === 0) {
+      if (force || state.tableWindow.start !== 0 || state.tableWindow.end !== 0) {
+        state.tableWindow.start = 0;
+        state.tableWindow.end = 0;
+        tbodyEl.innerHTML =
+          '<tr class="facility-table-empty-row"><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
+      }
+      return;
+    }
+
+    const wrap = document.querySelector(".drawer-table-wrap");
+    const scrollTop = wrap ? wrap.scrollTop : 0;
+    const viewportHeight =
+      wrap && wrap.clientHeight > 0 ? wrap.clientHeight : TABLE_DEFAULT_VIEWPORT_HEIGHT;
+
+    const startIdx = Math.max(0, Math.floor(scrollTop / TABLE_ROW_HEIGHT) - TABLE_OVERSCAN);
+    const endIdx = Math.min(
+      total,
+      Math.ceil((scrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + TABLE_OVERSCAN
+    );
+
+    if (!force && startIdx === state.tableWindow.start && endIdx === state.tableWindow.end) {
+      return;
+    }
+
+    state.tableWindow.start = startIdx;
+    state.tableWindow.end = endIdx;
+
+    const compareSet = new Set(state.compareIds);
+    const atLimit = state.compareIds.length >= MAX_COMPARE;
+    const parts = [];
+
+    if (startIdx > 0) {
+      parts.push(
+        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="12" style="height:${startIdx * TABLE_ROW_HEIGHT}px"></td></tr>`
+      );
+    }
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const f = sorted[i];
+      const isChecked = compareSet.has(f.id);
+      const isDisabled = !isChecked && atLimit;
+      const isActive = f.id === state.activeFacilityId;
+      const rowClasses = [];
+      if (isActive) rowClasses.push("active-row");
+      if (f.isFlagged) rowClasses.push("flagged-row");
+      const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
+      const checkboxTitle = isDisabled
+        ? "Maximum 4 facilities can be compared"
+        : isChecked
+        ? "Remove from comparison"
+        : "Add to comparison";
+
+      parts.push(
+        `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
+          `<td class="col-check"><input type="checkbox" class="compare-checkbox target-min" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
+          `<th scope="row" class="cell-facility"><button type="button" class="facility-name-btn" data-id="${f.idEsc}" title="Inspect ${f.nameTitleEsc} on map"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</button></th>` +
+          `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
+          `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
+          `<td class="num">${f.populationFmt}</td>` +
+          `<td class="num">${f.occupancyFmt}</td>` +
+          `<td class="num">${f.staffRatioFmt}</td>` +
+          `<td class="${f.psychClass}">${f.psychText}</td>` +
+          `<td class="num">${f.activeProgramsFmt}</td>` +
+          `<td class="num">${f.maxCustodyFmt}</td>` +
+          `<td class="num${f.preaClass}">${f.preaIncidentsFmt}</td>` +
+          `<td class="col-action"><button type="button" class="row-copy-btn target-min" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
+          "</tr>"
+      );
+    }
+
+    if (endIdx < total) {
+      parts.push(
+        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="12" style="height:${(total - endIdx) * TABLE_ROW_HEIGHT}px"></td></tr>`
+      );
+    }
+
+    tbodyEl.innerHTML = parts.join("");
+  }
+
+  function renderTable(options) {
+    const opts = options || {};
+    state.renderTableCount += 1;
+    if (!opts.skipSort) {
+      updateTableMetadata();
+    }
+    state.tableDirty = false;
+    state.tableWindow.start = -1;
+    state.tableWindow.end = -1;
+    if (opts.resetScroll) {
+      const wrap = document.querySelector(".drawer-table-wrap");
+      if (wrap) wrap.scrollTop = 0;
+    }
+    renderTableWindow(true);
+  }
+
+  function syncCompareCheckboxes() {
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (!tbodyEl) return;
+    const compareSet = new Set(state.compareIds);
+    const atLimit = state.compareIds.length >= MAX_COMPARE;
+    const checkboxes = tbodyEl.querySelectorAll(".compare-checkbox");
+    for (let i = 0; i < checkboxes.length; i++) {
+      const cb = checkboxes[i];
+      const id = cb.getAttribute("data-id");
+      const isChecked = compareSet.has(id);
+      const isDisabled = !isChecked && atLimit;
+      cb.checked = isChecked;
+      cb.disabled = isDisabled;
+      cb.title = isDisabled
+        ? "Maximum 4 facilities can be compared"
+        : isChecked
+        ? "Remove from comparison"
+        : "Add to comparison";
+    }
   }
 
   function renderCompareTray() {
@@ -1412,12 +1645,16 @@
         if (!f) return "";
         const preaClass = f.prea_incidents >= 12 ? " prea-high" : "";
         const psychClass = f.psychiatric_unit ? " psych-yes" : "";
+        const flagNote = isFlaggedDuplicate(f)
+          ? `<div class="compare-card-flag">Unverified duplicate metrics (${escapeHtml(f.collision_group_id || "")})</div>`
+          : "";
         return (
           `<div class="compare-card" data-id="${escapeHtml(f.id)}">` +
           '<div class="compare-card-top">' +
           "<div>" +
           `<button type="button" class="compare-card-name" data-focus-id="${escapeHtml(f.id)}" title="Center map on facility">${escapeHtml(formatTitleCase(f.name))}</button>` +
           `<div class="compare-card-sub">${escapeHtml(formatTitleCase(f.jurisdiction))} &middot; ${escapeHtml(f.stateAbbr)}</div>` +
+          flagNote +
           "</div>" +
           `<button type="button" class="compare-remove-btn target-min" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
           "</div>" +
@@ -1448,14 +1685,36 @@
 
     const tbodyEl = document.getElementById("facility-tbody");
     if (tbodyEl) {
+      if (opts.scrollRow && state.drawerOpen) {
+        const rowIdx = state.sortedFiltered.findIndex((item) => item.id === id);
+        if (rowIdx !== -1) {
+          const wrap = document.querySelector(".drawer-table-wrap");
+          if (wrap) {
+            const thead = document.querySelector("#facility-table thead");
+            const headerHeight = thead ? thead.offsetHeight : 28;
+            const visibleHeight = Math.max(
+              TABLE_ROW_HEIGHT,
+              (wrap.clientHeight || TABLE_DEFAULT_VIEWPORT_HEIGHT) - headerHeight
+            );
+            const rowTop = rowIdx * TABLE_ROW_HEIGHT;
+            const rowBottom = rowTop + TABLE_ROW_HEIGHT;
+            if (rowTop < wrap.scrollTop || rowBottom > wrap.scrollTop + visibleHeight) {
+              wrap.scrollTop = Math.max(
+                0,
+                rowTop - Math.floor(visibleHeight / 2) + Math.floor(TABLE_ROW_HEIGHT / 2)
+              );
+            }
+          }
+          renderTableWindow(true);
+        }
+      }
       const prevActive = tbodyEl.querySelector("tr.active-row");
-      if (prevActive) prevActive.classList.remove("active-row");
+      if (prevActive && prevActive.getAttribute("data-id") !== id) {
+        prevActive.classList.remove("active-row");
+      }
       const nextActive = tbodyEl.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
       if (nextActive) {
         nextActive.classList.add("active-row");
-        if (opts.scrollRow && state.drawerOpen) {
-          nextActive.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        }
       }
     }
 
@@ -1508,54 +1767,93 @@
     }
   }
 
+  function renderDirectoryWindow(force) {
+    const listEl = document.getElementById("facility-directory-list");
+    if (!listEl) return;
+
+    const facilities = state.directoryFacilities;
+    const total = facilities.length;
+
+    if (total === 0) {
+      if (force || state.directoryWindow.start !== 0 || state.directoryWindow.end !== 0) {
+        state.directoryWindow.start = 0;
+        state.directoryWindow.end = 0;
+        listEl.innerHTML =
+          '<li class="directory-empty-item"><p class="directory-empty">No facilities match the current filters.</p></li>';
+      }
+      return;
+    }
+
+    const scrollTop = listEl.scrollTop || 0;
+    const viewportHeight =
+      listEl.clientHeight > 0 ? listEl.clientHeight : DIRECTORY_DEFAULT_VIEWPORT_HEIGHT;
+
+    const startIdx = Math.max(
+      0,
+      Math.floor(scrollTop / DIRECTORY_ITEM_STRIDE) - DIRECTORY_OVERSCAN
+    );
+    const endIdx = Math.min(
+      total,
+      Math.ceil((scrollTop + viewportHeight) / DIRECTORY_ITEM_STRIDE) + DIRECTORY_OVERSCAN
+    );
+
+    if (
+      !force &&
+      startIdx === state.directoryWindow.start &&
+      endIdx === state.directoryWindow.end
+    ) {
+      return;
+    }
+
+    state.directoryWindow.start = startIdx;
+    state.directoryWindow.end = endIdx;
+
+    const parts = [];
+    if (startIdx > 0) {
+      parts.push(
+        `<li class="directory-spacer" aria-hidden="true" style="height:${startIdx * DIRECTORY_ITEM_STRIDE}px"></li>`
+      );
+    }
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const f = facilities[i];
+      const badgeClass = f.isHighStress ? "risk-badge-high" : "risk-badge-standard";
+      const badgeText = f.isHighStress ? "High Stress" : "Standard";
+      parts.push(
+        '<li class="directory-list-item">' +
+          `<button type="button" class="directory-item" data-id="${f.idEsc}">` +
+          '<span class="directory-item-header">' +
+          `<span class="directory-item-name" title="${f.nameEsc}">${f.nameEsc}</span>` +
+          `<span class="risk-badge ${badgeClass}">${badgeText}</span>` +
+          "</span>" +
+          `<span class="directory-item-meta">${f.directoryMetaHtml}</span>` +
+          "</button>" +
+          "</li>"
+      );
+    }
+
+    if (endIdx < total) {
+      parts.push(
+        `<li class="directory-spacer" aria-hidden="true" style="height:${(total - endIdx) * DIRECTORY_ITEM_STRIDE}px"></li>`
+      );
+    }
+
+    listEl.innerHTML = parts.join("");
+  }
+
   function renderFacilityDirectory(facilities) {
     const statusEl = document.getElementById("directory-status");
     const listEl = document.getElementById("facility-directory-list");
     if (statusEl) {
       statusEl.textContent = `Showing ${formatNumber(facilities.length)} of ${formatNumber(state.facilities.length)} facilities`;
     }
-    if (!listEl) return;
-
-    listEl.innerHTML = "";
-
-    if (!facilities.length) {
-      const emptyItem = document.createElement("li");
-      emptyItem.className = "directory-empty-item";
-      const empty = document.createElement("p");
-      empty.className = "directory-empty";
-      empty.textContent = "No facilities match the current filters.";
-      emptyItem.appendChild(empty);
-      listEl.appendChild(emptyItem);
-      return;
+    state.directoryFacilities = facilities;
+    state.directoryWindow.start = -1;
+    state.directoryWindow.end = -1;
+    if (listEl) {
+      listEl.scrollTop = 0;
     }
-
-    const fragment = document.createDocumentFragment();
-    for (const facility of facilities) {
-      const isHigh = facility.risk_tier === "high_stress";
-      const badgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
-      const badgeText = isHigh ? "High Stress" : "Standard";
-
-      const li = document.createElement("li");
-      li.className = "directory-list-item";
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "directory-item";
-      btn.innerHTML = `
-        <span class="directory-item-header">
-          <span class="directory-item-name">${escapeHtml(facility.name)}</span>
-          <span class="risk-badge ${badgeClass}">${badgeText}</span>
-        </span>
-        <span class="directory-item-meta">
-          ${escapeHtml(facility.state)} &middot; ${escapeHtml(facility.jurisdiction)} &middot; Pop ${formatNumber(facility.population)} &middot; PREA ${formatNumber(facility.prea_incidents)}
-        </span>
-      `;
-      btn.addEventListener("click", () => focusFacility(facility, btn));
-      li.appendChild(btn);
-      fragment.appendChild(li);
-    }
-
-    listEl.appendChild(fragment);
+    renderDirectoryWindow(true);
   }
 
   function toggleCompare(id, checked) {
@@ -1573,7 +1871,7 @@
       action = "removed";
     }
     renderCompareTray();
-    renderTable();
+    syncCompareCheckboxes();
     syncUrlState();
     if (action === "added") {
       announce(
@@ -1586,7 +1884,7 @@
     }
   }
 
-  function setFacilityDrawerOpen(open, syncUrl) {
+  function setFacilityDrawerOpen(open, syncUrl, skipRender) {
     const drawerEl = document.getElementById("facility-drawer");
     const toggleBtn = document.getElementById("facility-drawer-toggle-btn");
     state.drawerOpen = Boolean(open);
@@ -1595,6 +1893,9 @@
     }
     if (toggleBtn) {
       toggleBtn.setAttribute("aria-expanded", state.drawerOpen ? "true" : "false");
+    }
+    if (state.drawerOpen && !skipRender && state.tableDirty) {
+      renderTable({ skipSort: true });
     }
     if (state.map) {
       window.setTimeout(() => state.map.invalidateSize({ animate: false }), 240);
@@ -1722,6 +2023,7 @@
   function applyFilters() {
     const query = state.filters.query.trim().toLowerCase();
     const {
+      verification,
       state: selectedState,
       tier,
       jurisdiction,
@@ -1737,7 +2039,10 @@
       const f = entry.facility;
       let match = true;
 
-      if (query) {
+      if (verification === "verified" && isFlaggedDuplicate(f)) match = false;
+      if (match && verification === "flagged" && !isFlaggedDuplicate(f)) match = false;
+
+      if (match && query) {
         const matchName = entry.nameLower.includes(query);
         const matchState = entry.stateLower.includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
@@ -1765,7 +2070,14 @@
     state.filtered = filtered;
     renderMarkers(filtered);
     renderFacilityDirectory(filtered);
-    renderTable();
+    updateTableMetadata();
+    if (state.drawerOpen) {
+      renderTable({ skipSort: true, resetScroll: true });
+    } else {
+      state.tableDirty = true;
+      const wrap = document.querySelector(".drawer-table-wrap");
+      if (wrap) wrap.scrollTop = 0;
+    }
 
     const badge = document.getElementById("visible-count-badge");
     if (badge) {
@@ -1792,6 +2104,7 @@
 
     const hasActiveFilters =
       Boolean(query) ||
+      verification !== "verified" ||
       selectedState !== "all" ||
       tier !== "all" ||
       jurisdiction !== "all" ||
@@ -1857,6 +2170,14 @@
       searchInput.value = entry.facility.name;
     }
     state.filters.query = entry.facility.name;
+    if (
+      (state.filters.verification === "verified" && isFlaggedDuplicate(entry.facility)) ||
+      (state.filters.verification === "flagged" && !isFlaggedDuplicate(entry.facility))
+    ) {
+      state.filters.verification = "all";
+      const verificationSelect = document.getElementById("filter-verification");
+      if (verificationSelect) verificationSelect.value = "all";
+    }
     closeAutocomplete();
     applyFilters();
 
@@ -1943,11 +2264,12 @@
         const dotClass = isHigh ? "is-high" : "is-standard";
         const tierBadgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
         const tierLabel = isHigh ? "High Stress" : "Standard";
+        const dupMeta = isFlaggedDuplicate(f) ? " &middot; Unverified Duplicate" : "";
         return `
           <li id="autocomplete-option-${idx}" class="autocomplete-item" role="option" aria-selected="false" data-idx="${idx}">
             <div class="autocomplete-main">
               <span class="autocomplete-name">${escapeHtml(f.name)}</span>
-              <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}</span>
+              <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}${dupMeta}</span>
             </div>
             <span class="autocomplete-tier">
               <span class="autocomplete-dot ${dotClass}" aria-hidden="true"></span>
@@ -2010,11 +2332,18 @@
       "Latitude",
       "Longitude",
       "Risk Layer",
+      "Metrics Status",
+      "Collision Group",
+      "Data Quality Note",
       "Source",
     ];
 
     const lines = [headers.map(csvEscape).join(",")];
     for (const f of rows) {
+      const flagged = isFlaggedDuplicate(f);
+      const qualityNote = flagged
+        ? `Shared 8-metric profile across ${f.collisionGroupSize} facilities in source export`
+        : "";
       lines.push(
         [
           f.name,
@@ -2031,6 +2360,9 @@
           f.latitude,
           f.longitude,
           f.risk_tier === "high_stress" ? "High Stress / PREA Concern" : "Standard Facility",
+          f.metrics_status || "verified",
+          f.collision_group_id || "",
+          qualityNote,
           "BJS CSFCF",
         ]
           .map(csvEscape)
@@ -2170,6 +2502,7 @@
     const searchInput = document.getElementById("search-input");
     const dirSearchInput = document.getElementById("facility-search");
     const autocompleteList = document.getElementById("facility-autocomplete");
+    const verificationSelect = document.getElementById("filter-verification");
     const stateSelect = document.getElementById("filter-state");
     const tierSelect = document.getElementById("filter-tier");
     const dirRiskSelect = document.getElementById("risk-filter");
@@ -2222,6 +2555,7 @@
     function resetAllFilters() {
       state.filters = {
         query: "",
+        verification: "verified",
         state: "all",
         tier: "all",
         jurisdiction: "all",
@@ -2232,6 +2566,7 @@
       };
       if (searchInput) searchInput.value = "";
       if (dirSearchInput) dirSearchInput.value = "";
+      if (verificationSelect) verificationSelect.value = "verified";
       if (stateSelect) stateSelect.value = "all";
       if (tierSelect) tierSelect.value = "all";
       if (dirRiskSelect) dirRiskSelect.value = "all";
@@ -2319,6 +2654,14 @@
         closeAutocomplete();
       }
     });
+
+    if (verificationSelect) {
+      verificationSelect.addEventListener("change", (e) => {
+        state.filters.verification = e.target.value;
+        applyFilters();
+        syncUrlState();
+      });
+    }
 
     if (stateSelect) {
       stateSelect.addEventListener("change", (e) => {
@@ -2408,7 +2751,48 @@
     const exportAllCsvBtn = document.getElementById("export-all-csv-btn");
     const exportComparedCsvBtn = document.getElementById("export-compared-csv-btn");
     const tbodyEl = document.getElementById("facility-tbody");
+    const tableWrapEl = document.querySelector(".drawer-table-wrap");
+    const dirListEl = document.getElementById("facility-directory-list");
     const compareCardsGridEl = document.getElementById("compare-cards-grid");
+
+    if (dirListEl) {
+      dirListEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("button.directory-item[data-id]");
+        if (!btn) return;
+        const facility = state.facilityById.get(btn.getAttribute("data-id"));
+        if (facility) {
+          focusFacility(facility, btn);
+        }
+      });
+
+      let dirScrollRaf = 0;
+      dirListEl.addEventListener(
+        "scroll",
+        () => {
+          if (dirScrollRaf) return;
+          dirScrollRaf = window.requestAnimationFrame(() => {
+            dirScrollRaf = 0;
+            renderDirectoryWindow(false);
+          });
+        },
+        { passive: true }
+      );
+    }
+
+    if (tableWrapEl) {
+      let tableScrollRaf = 0;
+      tableWrapEl.addEventListener(
+        "scroll",
+        () => {
+          if (!state.drawerOpen || tableScrollRaf) return;
+          tableScrollRaf = window.requestAnimationFrame(() => {
+            tableScrollRaf = 0;
+            renderTableWindow(false);
+          });
+        },
+        { passive: true }
+      );
+    }
 
     if (facilityDrawerToggleBtn) {
       facilityDrawerToggleBtn.addEventListener("click", () => {
@@ -2416,9 +2800,9 @@
       });
     }
 
-    document.querySelectorAll("#facility-table thead .sort-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.getAttribute("data-sort");
+    document.querySelectorAll("#facility-table thead th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort");
         if (!VALID_SORT_KEYS.has(key)) return;
         if (state.sortKey === key) {
           state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
@@ -2426,9 +2810,14 @@
           state.sortKey = key;
           state.sortDir = NUMERIC_SORT_KEYS.has(key) ? "desc" : "asc";
         }
-        renderTable();
+        if (state.drawerOpen) {
+          renderTable({ resetScroll: true });
+        } else {
+          updateTableMetadata();
+          state.tableDirty = true;
+        }
         syncUrlState();
-        const label = btn.textContent.replace(/[\u25b2\u25bc\u2195]/g, "").trim();
+        const label = (th.querySelector(".sort-btn") || th).textContent.replace(/[\u25b2\u25bc\u2195]/g, "").trim();
         announce(`Sorted facilities by ${label}, ${state.sortDir === "asc" ? "ascending" : "descending"}.`);
       });
     });
@@ -2508,7 +2897,7 @@
       compareClearBtn.addEventListener("click", () => {
         state.compareIds = [];
         renderCompareTray();
-        renderTable();
+        syncCompareCheckboxes();
         syncUrlState();
         announce("Cleared all facilities from comparison.");
       });
@@ -2577,11 +2966,26 @@
       if (state.map) {
         state.map.invalidateSize({ animate: false });
       }
+      if (state.drawerOpen && state.sortedFiltered.length > 0) {
+        renderTableWindow(false);
+      }
+      if (state.directoryFacilities.length > 0) {
+        renderDirectoryWindow(false);
+      }
     });
   }
 
-  function restoreFromUrl() {
+  function parseUrlState() {
     const params = new URLSearchParams(window.location.search);
+
+    const verificationParam = params.get("verification");
+    const hasExplicitVerification =
+      verificationParam === "verified" ||
+      verificationParam === "all" ||
+      verificationParam === "flagged";
+    if (hasExplicitVerification) {
+      state.filters.verification = verificationParam;
+    }
 
     const rawSort = params.get("sort");
     const mappedSort = rawSort ? LEGACY_SORT_KEY_MAP[rawSort] || rawSort : null;
@@ -2620,22 +3024,26 @@
       state.drawerOpen = false;
     }
 
-    setFacilityDrawerOpen(state.drawerOpen, false);
-    renderCompareTray();
-    renderTable();
-
     const facilityParam = params.get("facility");
-    if (facilityParam && state.facilityById.has(facilityParam)) {
-      window.setTimeout(() => {
-        if (state.map) state.map.invalidateSize({ animate: false });
-        selectFacility(facilityParam, {
-          panMap: true,
-          openPopup: true,
-          scrollRow: true,
-          syncUrl: false,
-        });
-      }, 80);
+    if (!hasExplicitVerification && state.filters.verification === "verified") {
+      const targetFac = facilityParam ? state.facilityById.get(facilityParam) : null;
+      const hasFlaggedCompare = state.compareIds.some((id) =>
+        isFlaggedDuplicate(state.facilityById.get(id))
+      );
+      if (isFlaggedDuplicate(targetFac) || hasFlaggedCompare) {
+        state.filters.verification = "all";
+      }
     }
+
+    const verificationSelect = document.getElementById("filter-verification");
+    if (verificationSelect && verificationSelect.value !== state.filters.verification) {
+      verificationSelect.value = state.filters.verification;
+    }
+
+    setFacilityDrawerOpen(state.drawerOpen, false, true);
+    renderCompareTray();
+
+    return facilityParam;
   }
 
   async function bootstrap() {
@@ -2666,8 +3074,20 @@
       renderManifest(manifest);
       populateStateFilter(state.facilities);
       buildFacilityIndex(state.facilities);
+      const facilityParam = parseUrlState();
       applyFilters();
-      restoreFromUrl();
+
+      if (facilityParam && state.facilityById.has(facilityParam)) {
+        window.setTimeout(() => {
+          if (state.map) state.map.invalidateSize({ animate: false });
+          selectFacility(facilityParam, {
+            panMap: true,
+            openPopup: true,
+            scrollRow: true,
+            syncUrl: false,
+          });
+        }, 80);
+      }
 
       window.__US_INCARCERATION_APP__ = {
         facilities: state.facilities,
@@ -2676,6 +3096,11 @@
           Object.assign({}, state, {
             compareIds: state.compareIds.slice(),
           }),
+        getMetrics: () => ({
+          renderTableCount: state.renderTableCount,
+          tableWindow: Object.assign({}, state.tableWindow),
+          directoryWindow: Object.assign({}, state.directoryWindow),
+        }),
         generateCsv,
       };
     } catch (err) {
