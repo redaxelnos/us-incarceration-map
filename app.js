@@ -225,20 +225,37 @@
     const methodologyEl = document.getElementById("manifest-methodology-body");
     if (methodologyEl) {
       const sourcesHtml = (manifest.sources || [])
-        .map(
-          (src) => `
+        .map((src) => {
+          const rawUrl = typeof src.url === "string" ? src.url.trim() : "";
+          const hasHttpsUrl = /^https:\/\//i.test(rawUrl);
+          const urlHtml = hasHttpsUrl
+            ? `<span class="provenance-meta-value"><strong>Source URL:</strong> <a class="provenance-source-link" href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(rawUrl)}</a></span>`
+            : "";
+          return `
           <li>
             <span class="provenance-meta-label">${escapeHtml(src.short_name)}</span>
             <span class="provenance-meta-value">${escapeHtml(src.name)}</span>
             <span class="provenance-meta-value"><strong>Vintage:</strong> ${escapeHtml(src.vintage)}</span>
-          </li>`
-        )
+            ${urlHtml}
+          </li>`;
+        })
         .join("");
+
+      const lastVerified =
+        typeof manifest.last_verified === "string" ? manifest.last_verified.trim() : "";
+      const lastVerifiedHtml = lastVerified
+        ? `
+          <li>
+            <span class="provenance-meta-label">Last Verified</span>
+            <span class="provenance-meta-value tabular-nums">${escapeHtml(lastVerified)}</span>
+          </li>`
+        : "";
 
       const notes = manifest.methodology_notes || {};
       methodologyEl.innerHTML = `
         <ul class="provenance-meta-list">
           ${sourcesHtml}
+          ${lastVerifiedHtml}
           <li>
             <span class="provenance-meta-label">Sample Counts (Mapped vs. Regression)</span>
             <span class="provenance-meta-value">${escapeHtml(notes.regression_vs_mapped_counts || "")}</span>

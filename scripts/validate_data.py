@@ -4,14 +4,29 @@
 from __future__ import annotations
 
 import collections
+import datetime
+import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 FACILITIES_PATH = ROOT / "data" / "facilities.json"
 MANIFEST_PATH = ROOT / "data" / "data_manifest.json"
+
+PLACEHOLDER_VINTAGE_TERMS = (
+    "unspecified",
+    "pending",
+    "tbd",
+    "unknown",
+    "placeholder",
+)
+YEAR_PATTERN = re.compile(r"\b(?:19|20)\d{2}\b")
+ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
     "name": (str,),
@@ -43,23 +58,62 @@ def _is_valid_type(value: object, expected_types: tuple[type, ...]) -> bool:
     return isinstance(value, expected_types)
 
 
-def validate() -> list[str]:
+def _validate_iso_date(value: object) -> str | None:
+    if not isinstance(value, str) or not ISO_DATE_PATTERN.match(value):
+        return f"Manifest 'last_verified' must be an ISO-8601 YYYY-MM-DD date, got {value!r}."
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return f"Manifest 'last_verified' is not a valid calendar date: {value!r}."
+    return None
+
+
+def _validate_https_url(value: object, idx: int) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return f"Manifest sources[{idx}] missing non-empty 'url'."
+    parsed = urlparse(value.strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        return f"Manifest sources[{idx}] 'url' must be a valid https:// URL, got {value!r}."
+    return None
+
+
+def _validate_vintage(value: object, idx: int) -> list[str]:
+    if not isinstance(value, str) or not value.strip():
+        return [f"Manifest sources[{idx}] missing non-empty 'vintage'."]
+    lowered = value.lower()
+    vintage_errors = [
+        f"Manifest sources[{idx}] 'vintage' contains placeholder text ({term!r}): {value!r}."
+        for term in PLACEHOLDER_VINTAGE_TERMS
+        if term in lowered
+    ]
+    if not YEAR_PATTERN.search(value):
+        vintage_errors.append(
+            f"Manifest sources[{idx}] 'vintage' must include a four-digit survey/audit year: {value!r}."
+        )
+    return vintage_errors
+
+
+def validate(
+    facilities_path: Path = FACILITIES_PATH,
+    manifest_path: Path = MANIFEST_PATH,
+) -> list[str]:
     errors: list[str] = []
 
-    if not FACILITIES_PATH.is_file():
-        return [f"Missing facilities dataset: {FACILITIES_PATH}"]
-    if not MANIFEST_PATH.is_file():
-        return [f"Missing data manifest: {MANIFEST_PATH}"]
+    if not facilities_path.is_file():
+        return [f"Missing facilities dataset: {facilities_path}"]
+    if not manifest_path.is_file():
+        return [f"Missing data manifest: {manifest_path}"]
+
+    raw_facilities_bytes = facilities_path.read_bytes()
+    try:
+        facilities = json.loads(raw_facilities_bytes.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"Invalid JSON in {facilities_path}: {exc}"]
 
     try:
-        facilities = json.loads(FACILITIES_PATH.read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return [f"Invalid JSON in {FACILITIES_PATH}: {exc}"]
-
-    try:
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON in {MANIFEST_PATH}: {exc}"]
+        return [f"Invalid JSON in {manifest_path}: {exc}"]
 
     if not isinstance(facilities, list):
         errors.append("data/facilities.json must contain a JSON array.")
@@ -74,6 +128,8 @@ def validate() -> list[str]:
         f"Manifest missing required key: '{key}'"
         for key in (
             "dataset_version",
+            "last_verified",
+            "dataset_sha256",
             "total_facilities",
             "tier_counts",
             "jurisdiction_counts",
@@ -85,15 +141,40 @@ def validate() -> list[str]:
         if key not in manifest
     )
 
+    if "last_verified" in manifest:
+        date_err = _validate_iso_date(manifest["last_verified"])
+        if date_err:
+            errors.append(date_err)
+
+    if "dataset_sha256" in manifest:
+        declared_sha = manifest["dataset_sha256"]
+        actual_sha = hashlib.sha256(raw_facilities_bytes).hexdigest()
+        if not isinstance(declared_sha, str) or not SHA256_PATTERN.match(declared_sha):
+            errors.append(
+                f"Manifest 'dataset_sha256' must be a 64-char lowercase hex digest, got {declared_sha!r}."
+            )
+        elif declared_sha != actual_sha:
+            errors.append(
+                f"Manifest 'dataset_sha256' mismatch: manifest declares {declared_sha}, "
+                f"actual data/facilities.json SHA-256 is {actual_sha}."
+            )
+
     if not isinstance(manifest.get("sources"), list) or not manifest["sources"]:
         errors.append("Manifest 'sources' must be a non-empty list.")
     else:
         for idx, src in enumerate(manifest["sources"]):
+            if not isinstance(src, dict):
+                errors.append(f"Manifest sources[{idx}] must be a JSON object.")
+                continue
             errors.extend(
                 f"Manifest sources[{idx}] missing non-empty '{field}'."
-                for field in ("name", "short_name", "vintage")
-                if not isinstance(src, dict) or not str(src.get(field, "")).strip()
+                for field in ("name", "short_name")
+                if not str(src.get(field, "")).strip()
             )
+            errors.extend(_validate_vintage(src.get("vintage"), idx))
+            url_err = _validate_https_url(src.get("url"), idx)
+            if url_err:
+                errors.append(url_err)
 
     tier_counts: collections.Counter[str] = collections.Counter()
     jurisdiction_counts: collections.Counter[str] = collections.Counter()
