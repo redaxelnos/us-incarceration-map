@@ -100,6 +100,7 @@
     autocompleteActiveIndex: -1,
     filters: {
       query: "",
+      verification: "verified",
       state: "all",
       tier: "all",
       jurisdiction: "all",
@@ -141,8 +142,28 @@
     return Number(num).toFixed(1);
   }
 
+  function isFlaggedDuplicate(facility) {
+    return Boolean(facility && facility.metrics_status === "unverified_duplicate_join");
+  }
+
   function enrichFacilities(rawFacilities) {
     const seenIds = new Set();
+    const groupSizes = new Map();
+    const groupStates = new Map();
+
+    for (const raw of rawFacilities) {
+      if (raw.collision_group_id) {
+        const gid = raw.collision_group_id;
+        groupSizes.set(gid, (groupSizes.get(gid) || 0) + 1);
+        if (!groupStates.has(gid)) {
+          groupStates.set(gid, new Set());
+        }
+        if (raw.state) {
+          groupStates.get(gid).add(raw.state);
+        }
+      }
+    }
+
     state.facilityById.clear();
     return rawFacilities.map((raw, idx) => {
       const stateAbbr = getStateAbbr(raw.state);
@@ -155,6 +176,10 @@
       }
       seenIds.add(id);
 
+      const gid = raw.collision_group_id || null;
+      const collisionGroupSize = gid ? groupSizes.get(gid) || 1 : 1;
+      const collisionStateCount = gid && groupStates.has(gid) ? groupStates.get(gid).size : 1;
+      const flagged = isFlaggedDuplicate(raw);
       const nameTitle = formatTitleCase(raw.name);
       const idEsc = escapeHtml(id);
       const nameEsc = escapeHtml(raw.name);
@@ -174,11 +199,21 @@
       const psychClass = raw.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
       const preaClass = raw.prea_incidents >= 12 ? " cell-prea-high" : "";
       const isHighStress = raw.risk_tier === "high_stress";
+      const tableFlagBadgeHtml = flagged
+        ? `<span class="metric-flag-badge" title="Unverified duplicate metrics: identical values shared across ${formatNumber(collisionGroupSize)} facilities in the source export (${escapeHtml(gid || "")}).">Unverified Duplicate</span>`
+        : "";
+      const directoryFlagBadgeHtml = flagged
+        ? ' <span class="metric-flag-badge">Unverified Duplicate</span>'
+        : "";
 
       const enriched = Object.assign({}, raw, {
         id,
         idx,
         stateAbbr,
+        collisionGroupSize,
+        collisionStateCount,
+        collisionCrossState: collisionStateCount > 1,
+        isFlagged: flagged,
         idEsc,
         nameTitle,
         nameEsc,
@@ -198,7 +233,8 @@
         psychClass,
         preaClass,
         isHighStress,
-        directoryMetaHtml: `${stateEsc} &middot; ${jurisdictionEsc} &middot; Pop ${populationFmt} &middot; PREA ${preaIncidentsFmt}`,
+        tableFlagBadgeHtml,
+        directoryMetaHtml: `${stateEsc} &middot; ${jurisdictionEsc} &middot; Pop ${populationFmt} &middot; PREA ${preaIncidentsFmt}${directoryFlagBadgeHtml}`,
       });
       state.facilityById.set(id, enriched);
       return enriched;
@@ -233,15 +269,34 @@
     const total = manifest.total_facilities;
     const highCount = manifest.tier_counts.high_stress;
     const standardCount = manifest.tier_counts.standard;
+    const collisionSummary = manifest.metric_collision_summary || {};
+    const verifiedCount =
+      typeof collisionSummary.verified_facilities === "number"
+        ? collisionSummary.verified_facilities
+        : total;
+    const flaggedCount =
+      typeof collisionSummary.flagged_facilities === "number"
+        ? collisionSummary.flagged_facilities
+        : 0;
 
     const subtitleEl = document.getElementById("manifest-subtitle");
     if (subtitleEl) {
-      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
+      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged) \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
     }
 
     const countsEl = document.getElementById("manifest-counts");
     if (countsEl) {
-      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(highCount)} High Stress, ${formatNumber(standardCount)} Standard)`;
+      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged)`;
+    }
+
+    const verificationSelect = document.getElementById("filter-verification");
+    if (verificationSelect) {
+      const verifiedOpt = verificationSelect.querySelector('option[value="verified"]');
+      const allOpt = verificationSelect.querySelector('option[value="all"]');
+      const flaggedOpt = verificationSelect.querySelector('option[value="flagged"]');
+      if (verifiedOpt) verifiedOpt.textContent = `Metrics: Verified Only (${formatNumber(verifiedCount)})`;
+      if (allOpt) allOpt.textContent = `Metrics: All Mapped (${formatNumber(total)})`;
+      if (flaggedOpt) flaggedOpt.textContent = `Metrics: Flagged Duplicates (${formatNumber(flaggedCount)})`;
     }
 
     const legendHighEl = document.getElementById("legend-high-label");
@@ -288,6 +343,10 @@
       const notes = manifest.methodology_notes || {};
       methodologyEl.innerHTML = `
         <ul class="provenance-meta-list">
+          <li class="provenance-meta-warning">
+            <span class="provenance-meta-label">Duplicate Metric Disclosure</span>
+            <span class="provenance-meta-value">${escapeHtml(notes.duplicate_metrics || "")}</span>
+          </li>
           ${sourcesHtml}
           <li>
             <span class="provenance-meta-label">Sample Counts (Mapped vs. Regression)</span>
@@ -754,6 +813,9 @@
     const isHigh = facility.risk_tier === "high_stress";
     const tierLabel = isHigh ? "High Stress" : "Standard";
     const tierClass = isHigh ? "tooltip-tier-high" : "tooltip-tier-standard";
+    const flagLine = isFlaggedDuplicate(facility)
+      ? `<div class="tooltip-flag">Unverified duplicate metrics (${formatNumber(facility.collisionGroupSize)} facilities share values)</div>`
+      : "";
 
     return `
       <div class="tooltip-title">${escapeHtml(facility.name)}</div>
@@ -761,11 +823,13 @@
         ${escapeHtml(facility.state)} &middot; <span class="${tierClass}">${tierLabel}</span> &middot;
         Pop: ${formatNumber(facility.population)} &middot; PREA: ${formatNumber(facility.prea_incidents)}
       </div>
+      ${flagLine}
     `;
   }
 
   function buildPopupHtml(facility) {
     const isHigh = facility.risk_tier === "high_stress";
+    const flagged = isFlaggedDuplicate(facility);
     const eyebrowClass = isHigh ? "is-high" : "is-standard";
     const riskBadgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
     const riskLabel = isHigh ? "High Stress / PREA Concern" : "Standard Facility";
@@ -775,6 +839,19 @@
       facility.population > 0
         ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
         : "0.00";
+    const verificationBadge = flagged
+      ? '<span class="risk-badge risk-badge-flagged">Unverified Duplicate</span>'
+      : '<span class="risk-badge risk-badge-verified">Verified Metrics</span>';
+    const warningBanner = flagged
+      ? `<div class="popup-warning-banner" role="note">
+          <strong>Unverified duplicate metrics (${escapeHtml(facility.collision_group_id || "")}):</strong>
+          Metrics are shared identically across ${formatNumber(facility.collisionGroupSize)} mapped facilities${
+          facility.collisionCrossState
+            ? ` in ${formatNumber(facility.collisionStateCount)} states`
+            : ""
+        } from the source export. Verify with agency records before citing.
+        </div>`
+      : "";
 
     return `
       <div class="facility-popup">
@@ -785,8 +862,10 @@
           <h3 class="popup-title">${escapeHtml(facility.name)}</h3>
           <div class="popup-risk-row">
             <span class="risk-badge ${riskBadgeClass}">${riskLabel}</span>
+            ${verificationBadge}
           </div>
         </div>
+        ${warningBanner}
         <div class="popup-grid">
           <div class="popup-tile">
             <div class="popup-tile-label">Population</div>
@@ -1092,6 +1171,9 @@
     const facId = overrideFacilityId !== undefined ? overrideFacilityId : state.activeFacilityId;
     if (facId) params.set("facility", facId);
     if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    if (state.filters.verification !== "verified") {
+      params.set("verification", state.filters.verification);
+    }
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
@@ -1104,6 +1186,9 @@
     const params = new URLSearchParams();
     if (state.activeFacilityId) params.set("facility", state.activeFacilityId);
     if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
+    if (state.filters.verification !== "verified") {
+      params.set("verification", state.filters.verification);
+    }
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
@@ -1165,10 +1250,24 @@
     const totalFiltered = state.sortedFiltered.length;
 
     if (rowCountEl) {
-      if (state.filtered.length === state.facilities.length) {
-        rowCountEl.textContent = `${formatNumber(state.facilities.length)} Verified Facilities`;
+      const total = state.facilities.length;
+      const shown = state.filtered.length;
+      let flaggedShown = 0;
+      for (const f of state.filtered) {
+        if (isFlaggedDuplicate(f)) flaggedShown += 1;
+      }
+      const verifiedShown = shown - flaggedShown;
+
+      if (shown === 0) {
+        rowCountEl.textContent = `0 / ${formatNumber(total)} Mapped Facilities`;
+      } else if (shown === total) {
+        rowCountEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
+      } else if (flaggedShown === 0) {
+        rowCountEl.textContent = `${formatNumber(verifiedShown)} Verified / ${formatNumber(total)} Mapped Facilities`;
+      } else if (verifiedShown === 0) {
+        rowCountEl.textContent = `${formatNumber(flaggedShown)} Flagged / ${formatNumber(total)} Mapped Facilities`;
       } else {
-        rowCountEl.textContent = `${formatNumber(state.filtered.length)} / ${formatNumber(state.facilities.length)} Verified Facilities`;
+        rowCountEl.textContent = `${formatNumber(shown)} / ${formatNumber(total)} Mapped (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
       }
     }
 
@@ -1232,6 +1331,10 @@
       const isChecked = compareSet.has(f.id);
       const isDisabled = !isChecked && atLimit;
       const isActive = f.id === state.activeFacilityId;
+      const rowClasses = [];
+      if (isActive) rowClasses.push("active-row");
+      if (f.isFlagged) rowClasses.push("flagged-row");
+      const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
       const checkboxTitle = isDisabled
         ? "Maximum 4 facilities can be compared"
         : isChecked
@@ -1239,9 +1342,9 @@
         : "Add to comparison";
 
       parts.push(
-        `<tr data-id="${f.idEsc}"${isActive ? ' class="active-row"' : ""}>` +
+        `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
           `<td class="col-check"><input type="checkbox" class="compare-checkbox" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
-          `<td class="cell-facility" title="${f.nameTitleEsc}">${f.nameTitleEsc}</td>` +
+          `<td class="cell-facility" title="${f.nameTitleEsc}"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</td>` +
           `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
           `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
           `<td class="num">${f.populationFmt}</td>` +
@@ -1347,12 +1450,16 @@
         if (!f) return "";
         const preaClass = f.prea_incidents >= 12 ? " prea-high" : "";
         const psychClass = f.psychiatric_unit ? " psych-yes" : "";
+        const flagNote = isFlaggedDuplicate(f)
+          ? `<div class="compare-card-flag">Unverified duplicate metrics (${escapeHtml(f.collision_group_id || "")})</div>`
+          : "";
         return (
           `<div class="compare-card" data-id="${escapeHtml(f.id)}">` +
           '<div class="compare-card-top">' +
           "<div>" +
           `<div class="compare-card-name" data-focus-id="${escapeHtml(f.id)}" title="Center map on facility">${escapeHtml(formatTitleCase(f.name))}</div>` +
           `<div class="compare-card-sub">${escapeHtml(formatTitleCase(f.jurisdiction))} &middot; ${escapeHtml(f.stateAbbr)}</div>` +
+          flagNote +
           "</div>" +
           `<button type="button" class="compare-remove-btn" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
           "</div>" +
@@ -1598,6 +1705,7 @@
   function applyFilters() {
     const query = state.filters.query.trim().toLowerCase();
     const {
+      verification,
       state: selectedState,
       tier,
       jurisdiction,
@@ -1613,7 +1721,10 @@
       const f = entry.facility;
       let match = true;
 
-      if (query) {
+      if (verification === "verified" && isFlaggedDuplicate(f)) match = false;
+      if (match && verification === "flagged" && !isFlaggedDuplicate(f)) match = false;
+
+      if (match && query) {
         const matchName = entry.nameLower.includes(query);
         const matchState = entry.stateLower.includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
@@ -1675,6 +1786,7 @@
 
     const hasActiveFilters =
       Boolean(query) ||
+      verification !== "verified" ||
       selectedState !== "all" ||
       tier !== "all" ||
       jurisdiction !== "all" ||
@@ -1725,6 +1837,14 @@
       searchInput.value = entry.facility.name;
     }
     state.filters.query = entry.facility.name;
+    if (
+      (state.filters.verification === "verified" && isFlaggedDuplicate(entry.facility)) ||
+      (state.filters.verification === "flagged" && !isFlaggedDuplicate(entry.facility))
+    ) {
+      state.filters.verification = "all";
+      const verificationSelect = document.getElementById("filter-verification");
+      if (verificationSelect) verificationSelect.value = "all";
+    }
     closeAutocomplete();
     applyFilters();
 
@@ -1797,11 +1917,12 @@
       .map((entry, idx) => {
         const f = entry.facility;
         const dotClass = f.risk_tier === "high_stress" ? "is-high" : "is-standard";
+        const dupMeta = isFlaggedDuplicate(f) ? " &middot; Unverified Duplicate" : "";
         return `
           <li class="autocomplete-item" role="option" aria-selected="false" data-idx="${idx}">
             <div class="autocomplete-main">
               <span class="autocomplete-name">${escapeHtml(f.name)}</span>
-              <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}</span>
+              <span class="autocomplete-meta">${escapeHtml(f.jurisdiction)} &middot; ${escapeHtml(formatTitleCase(f.state))} &middot; Pop ${formatNumber(f.population)}${dupMeta}</span>
             </div>
             <span class="autocomplete-dot ${dotClass}" aria-hidden="true"></span>
           </li>
@@ -1853,11 +1974,18 @@
       "Latitude",
       "Longitude",
       "Risk Layer",
+      "Metrics Status",
+      "Collision Group",
+      "Data Quality Note",
       "Source",
     ];
 
     const lines = [headers.map(csvEscape).join(",")];
     for (const f of rows) {
+      const flagged = isFlaggedDuplicate(f);
+      const qualityNote = flagged
+        ? `Shared 8-metric profile across ${f.collisionGroupSize} facilities in source export`
+        : "";
       lines.push(
         [
           f.name,
@@ -1874,6 +2002,9 @@
           f.latitude,
           f.longitude,
           f.risk_tier === "high_stress" ? "High Stress / PREA Concern" : "Standard Facility",
+          f.metrics_status || "verified",
+          f.collision_group_id || "",
+          qualityNote,
           "BJS CSFCF",
         ]
           .map(csvEscape)
@@ -2013,6 +2144,7 @@
     const searchInput = document.getElementById("search-input");
     const dirSearchInput = document.getElementById("facility-search");
     const autocompleteList = document.getElementById("facility-autocomplete");
+    const verificationSelect = document.getElementById("filter-verification");
     const stateSelect = document.getElementById("filter-state");
     const tierSelect = document.getElementById("filter-tier");
     const dirRiskSelect = document.getElementById("risk-filter");
@@ -2065,6 +2197,7 @@
     function resetAllFilters() {
       state.filters = {
         query: "",
+        verification: "verified",
         state: "all",
         tier: "all",
         jurisdiction: "all",
@@ -2075,6 +2208,7 @@
       };
       if (searchInput) searchInput.value = "";
       if (dirSearchInput) dirSearchInput.value = "";
+      if (verificationSelect) verificationSelect.value = "verified";
       if (stateSelect) stateSelect.value = "all";
       if (tierSelect) tierSelect.value = "all";
       if (dirRiskSelect) dirRiskSelect.value = "all";
@@ -2163,6 +2297,14 @@
         closeAutocomplete();
       }
     });
+
+    if (verificationSelect) {
+      verificationSelect.addEventListener("change", (e) => {
+        state.filters.verification = e.target.value;
+        applyFilters();
+        syncUrlState();
+      });
+    }
 
     if (stateSelect) {
       stateSelect.addEventListener("change", (e) => {
@@ -2460,6 +2602,15 @@
   function parseUrlState() {
     const params = new URLSearchParams(window.location.search);
 
+    const verificationParam = params.get("verification");
+    const hasExplicitVerification =
+      verificationParam === "verified" ||
+      verificationParam === "all" ||
+      verificationParam === "flagged";
+    if (hasExplicitVerification) {
+      state.filters.verification = verificationParam;
+    }
+
     const rawSort = params.get("sort");
     const mappedSort = rawSort ? LEGACY_SORT_KEY_MAP[rawSort] || rawSort : null;
     if (mappedSort && VALID_SORT_KEYS.has(mappedSort)) {
@@ -2497,10 +2648,26 @@
       state.drawerOpen = false;
     }
 
+    const facilityParam = params.get("facility");
+    if (!hasExplicitVerification && state.filters.verification === "verified") {
+      const targetFac = facilityParam ? state.facilityById.get(facilityParam) : null;
+      const hasFlaggedCompare = state.compareIds.some((id) =>
+        isFlaggedDuplicate(state.facilityById.get(id))
+      );
+      if (isFlaggedDuplicate(targetFac) || hasFlaggedCompare) {
+        state.filters.verification = "all";
+      }
+    }
+
+    const verificationSelect = document.getElementById("filter-verification");
+    if (verificationSelect && verificationSelect.value !== state.filters.verification) {
+      verificationSelect.value = state.filters.verification;
+    }
+
     setFacilityDrawerOpen(state.drawerOpen, false, true);
     renderCompareTray();
 
-    return params.get("facility");
+    return facilityParam;
   }
 
   async function bootstrap() {

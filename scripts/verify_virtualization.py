@@ -14,6 +14,8 @@ from playwright.sync_api import Page, sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 MAX_COMBINED_NODES = 700
 EXPECTED_FACILITIES = 498
+EXPECTED_VERIFIED = 359
+EXPECTED_FLAGGED = 139
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -91,12 +93,44 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
             )
             assert (
                 initial["dirStatus"]
-                == f"Showing {EXPECTED_FACILITIES} of {EXPECTED_FACILITIES} facilities"
+                == f"Showing {EXPECTED_VERIFIED} of {EXPECTED_FACILITIES} facilities"
             )
-            assert initial["rowCount"] == f"{EXPECTED_FACILITIES} Verified Facilities"
-            assert initial["exportCount"] == f"{EXPECTED_FACILITIES} rows"
+            assert (
+                initial["rowCount"]
+                == f"{EXPECTED_VERIFIED} Verified / {EXPECTED_FACILITIES} Mapped Facilities"
+            )
+            assert initial["exportCount"] == f"{EXPECTED_VERIFIED} rows"
             assert initial["hasSymbol"], "Missing shared <symbol id='icon-link'>"
             assert initial["useCount"] == initial["rowCountMounted"] > 0
+
+            # Switch to all mapped facilities (498 total: 359 verified + 139 flagged)
+            all_mode = page.evaluate("""() => {
+                const sel = document.getElementById('filter-verification');
+                sel.value = 'all';
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                const tbody = document.getElementById('facility-tbody');
+                const dirList = document.getElementById('facility-directory-list');
+                return {
+                    tbodyNodes: tbody.querySelectorAll('*').length,
+                    dirNodes: dirList.querySelectorAll('*').length,
+                    dirStatus: document.getElementById('directory-status').textContent.trim(),
+                    rowCount: document.getElementById('drawer-row-count').textContent.trim(),
+                    exportCount: document.getElementById('export-all-count').textContent.trim(),
+                };
+            }""")
+            combined_all = all_mode["tbodyNodes"] + all_mode["dirNodes"]
+            assert combined_all < MAX_COMBINED_NODES, (
+                f"Combined DOM nodes in 'all' mode {combined_all} >= {MAX_COMBINED_NODES}"
+            )
+            assert (
+                all_mode["dirStatus"]
+                == f"Showing {EXPECTED_FACILITIES} of {EXPECTED_FACILITIES} facilities"
+            )
+            assert all_mode["rowCount"] == (
+                f"{EXPECTED_FACILITIES} Mapped Facilities "
+                f"({EXPECTED_VERIFIED} Verified, {EXPECTED_FLAGGED} Flagged)"
+            )
+            assert all_mode["exportCount"] == f"{EXPECTED_FACILITIES} rows"
 
             if screenshot_dir is not None:
                 page.screenshot(path=str(screenshot_dir / "desktop_open.png"), full_page=False)
