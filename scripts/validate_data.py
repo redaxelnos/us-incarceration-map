@@ -42,10 +42,23 @@ REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
     "max_custody": (int, float),
     "prea_incidents": (int,),
     "risk_tier": (str,),
+    "metrics_status": (str,),
 }
+
+METRIC_TUPLE_FIELDS: tuple[str, ...] = (
+    "population",
+    "occupancy",
+    "staff_ratio",
+    "psychiatric_unit",
+    "active_programs",
+    "max_custody",
+    "prea_incidents",
+    "risk_tier",
+)
 
 VALID_JURISDICTIONS = {"STATE", "FEDERAL", "COUNTY"}
 VALID_RISK_TIERS = {"high_stress", "standard"}
+VALID_METRICS_STATUSES = {"verified", "unverified_duplicate_join"}
 
 # Bounding box covering all 50 US states (including Hawaii and Alaska) and DC/territories
 US_LAT_MIN, US_LAT_MAX = 18.0, 72.0
@@ -133,6 +146,7 @@ def validate(
             "total_facilities",
             "tier_counts",
             "jurisdiction_counts",
+            "metric_collision_summary",
             "regression_sample_size",
             "sources",
             "published_model_coefficients",
@@ -159,6 +173,10 @@ def validate(
                 f"actual data/facilities.json SHA-256 is {actual_sha}."
             )
 
+    notes = manifest.get("methodology_notes")
+    if not isinstance(notes, dict) or not str(notes.get("duplicate_metrics", "")).strip():
+        errors.append("Manifest 'methodology_notes.duplicate_metrics' must be a non-empty string.")
+
     if not isinstance(manifest.get("sources"), list) or not manifest["sources"]:
         errors.append("Manifest 'sources' must be a non-empty list.")
     else:
@@ -178,6 +196,9 @@ def validate(
 
     tier_counts: collections.Counter[str] = collections.Counter()
     jurisdiction_counts: collections.Counter[str] = collections.Counter()
+    metric_groups: dict[tuple[object, ...], list[tuple[int, dict[str, object]]]] = (
+        collections.defaultdict(list)
+    )
 
     for idx, record in enumerate(facilities):
         if not isinstance(record, dict):
@@ -240,6 +261,88 @@ def validate(
         else:
             tier_counts[risk_tier] += 1
 
+        metrics_status = record.get("metrics_status")
+        if metrics_status not in VALID_METRICS_STATUSES:
+            errors.append(f"Record {idx} invalid metrics_status: {metrics_status!r}")
+
+        collision_group_id = record.get("collision_group_id")
+        if collision_group_id is not None and (
+            not isinstance(collision_group_id, str) or not collision_group_id.strip()
+        ):
+            errors.append(
+                f"Record {idx} ({record.get('name')}): collision_group_id must be a non-empty string or null."
+            )
+
+        if all(
+            field in record and _is_valid_type(record[field], REQUIRED_FACILITY_FIELDS[field])
+            for field in METRIC_TUPLE_FIELDS
+        ):
+            metric_tuple = tuple(record[field] for field in METRIC_TUPLE_FIELDS)
+            metric_groups[metric_tuple].append((idx, record))
+
+    # Detect 8-metric tuple collisions and enforce explicit verification annotations
+    verified_facilities = 0
+    flagged_facilities = 0
+    collision_groups = 0
+    cross_state_collision_groups = 0
+    cross_state_flagged_facilities = 0
+    seen_group_ids: dict[str, tuple[object, ...]] = {}
+
+    for metric_tuple, members in metric_groups.items():
+        if len(members) == 1:
+            idx, rec = members[0]
+            if rec.get("metrics_status") != "verified":
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}): unique 8-metric tuple must have "
+                    f"metrics_status='verified', got {rec.get('metrics_status')!r}."
+                )
+            if rec.get("collision_group_id") is not None:
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}): unique 8-metric tuple must have "
+                    f"collision_group_id=null, got {rec.get('collision_group_id')!r}."
+                )
+            verified_facilities += 1
+            continue
+
+        collision_groups += 1
+        flagged_facilities += len(members)
+        states = {str(rec.get("state", "")) for _, rec in members}
+        if len(states) > 1:
+            cross_state_collision_groups += 1
+            cross_state_flagged_facilities += len(members)
+
+        group_ids: set[str] = set()
+        for idx, rec in members:
+            status = rec.get("metrics_status")
+            if status != "unverified_duplicate_join":
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}, {rec.get('state')}): shares an identical "
+                    f"8-metric tuple with {len(members) - 1} other facility record(s) but has "
+                    f"metrics_status={status!r} instead of 'unverified_duplicate_join'."
+                )
+            cgid = rec.get("collision_group_id")
+            if not isinstance(cgid, str) or not cgid.strip():
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}, {rec.get('state')}): colliding 8-metric "
+                    f"tuple record is missing a non-empty 'collision_group_id'."
+                )
+            else:
+                group_ids.add(cgid)
+
+        if len(group_ids) > 1:
+            names = ", ".join(f"{rec.get('name')} ({rec.get('state')})" for _, rec in members)
+            errors.append(
+                f"Colliding 8-metric tuple [{names}] has inconsistent collision_group_id values: "
+                f"{sorted(group_ids)}."
+            )
+        elif len(group_ids) == 1:
+            cgid = next(iter(group_ids))
+            if cgid in seen_group_ids and seen_group_ids[cgid] != metric_tuple:
+                errors.append(
+                    f"Duplicate collision_group_id {cgid!r} reused across distinct 8-metric tuples."
+                )
+            seen_group_ids[cgid] = metric_tuple
+
     # Verify aggregate counts against manifest
     expected_total = manifest.get("total_facilities")
     if len(facilities) != expected_total:
@@ -264,6 +367,25 @@ def validate(
         if jurisdiction_counts[jur] != manifest_jurisdictions.get(jur)
     )
 
+    computed_collision_summary = {
+        "verified_facilities": verified_facilities,
+        "flagged_facilities": flagged_facilities,
+        "unique_metric_tuples": len(metric_groups),
+        "collision_groups": collision_groups,
+        "cross_state_collision_groups": cross_state_collision_groups,
+        "cross_state_flagged_facilities": cross_state_flagged_facilities,
+    }
+    manifest_collision_summary = manifest.get("metric_collision_summary")
+    if not isinstance(manifest_collision_summary, dict):
+        errors.append("Manifest 'metric_collision_summary' must be a JSON object.")
+    else:
+        errors.extend(
+            f"Collision summary mismatch for '{key}': computed {expected_val}, "
+            f"manifest declares {manifest_collision_summary.get(key)}."
+            for key, expected_val in computed_collision_summary.items()
+            if manifest_collision_summary.get(key) != expected_val
+        )
+
     return errors
 
 
@@ -276,10 +398,14 @@ def main() -> int:
         return 1
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    summary = manifest["metric_collision_summary"]
     print(
         f"Data validation PASSED: {manifest['total_facilities']} facilities "
         f"({manifest['tier_counts']['high_stress']} high_stress, "
-        f"{manifest['tier_counts']['standard']} standard)."
+        f"{manifest['tier_counts']['standard']} standard; "
+        f"{summary['verified_facilities']} verified, "
+        f"{summary['flagged_facilities']} flagged across "
+        f"{summary['collision_groups']} collision groups)."
     )
     return 0
 
