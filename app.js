@@ -85,7 +85,7 @@
     sortDir: "desc",
     activeFacilityId: null,
     compareIds: [],
-    drawerOpen: true,
+    drawerOpen: false,
     autocompleteResults: [],
     autocompleteActiveIndex: -1,
     filters: {
@@ -210,16 +210,6 @@
       const stdOpt = tierSelect.querySelector('option[value="standard"]');
       if (highOpt) highOpt.textContent = `High Stress (${formatNumber(highCount)})`;
       if (stdOpt) stdOpt.textContent = `Standard (${formatNumber(standardCount)})`;
-    }
-
-    const dirRiskSelect = document.getElementById("risk-filter");
-    if (dirRiskSelect) {
-      const allOpt = dirRiskSelect.querySelector('option[value="all"]');
-      const highOpt = dirRiskSelect.querySelector('option[value="high_stress"]');
-      const stdOpt = dirRiskSelect.querySelector('option[value="standard"]');
-      if (allOpt) allOpt.textContent = `All Risk Groups (${formatNumber(total)})`;
-      if (highOpt) highOpt.textContent = `High Stress / PREA Concern (${formatNumber(highCount)})`;
-      if (stdOpt) stdOpt.textContent = `Standard Facility (${formatNumber(standardCount)})`;
     }
 
     const methodologyEl = document.getElementById("manifest-methodology-body");
@@ -539,43 +529,6 @@
     map.on("zoomend", () => {
       announce(`Map zoom level ${map.getZoom()}`);
     });
-
-    const ResetViewControl = L.Control.extend({
-      options: { position: "topright" },
-      onAdd(leafletMap) {
-        const container = L.DomUtil.create(
-          "div",
-          "leaflet-bar leaflet-control leaflet-control-reset"
-        );
-        const button = L.DomUtil.create("a", "leaflet-control-reset-btn", container);
-        button.href = "#";
-        button.role = "button";
-        button.title = "Reset map view";
-        button.setAttribute("aria-label", "Reset map view");
-        button.innerHTML =
-          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>' +
-          '<polyline points="3 3 3 8 8 8"></polyline>' +
-          "</svg>";
-
-        L.DomEvent.disableClickPropagation(container);
-        L.DomEvent.disableScrollPropagation(container);
-        L.DomEvent.on(button, "click", (e) => {
-          L.DomEvent.preventDefault(e);
-          leafletMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
-          announce("Reset map view to continental United States");
-        });
-        button.addEventListener("keydown", (e) => {
-          if (e.key === " ") {
-            e.preventDefault();
-            button.click();
-          }
-        });
-
-        return container;
-      },
-    });
-    new ResetViewControl().addTo(map);
 
     const darkBaseTiles = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -972,33 +925,6 @@
     }
   }
 
-  function focusFacility(facility, triggerEl) {
-    const entry = state.markerMap.get(facility);
-    if (!entry || !state.map) return;
-
-    const targetLayer =
-      facility.risk_tier === "high_stress"
-        ? state.highStressLayer
-        : state.standardLayer;
-    if (!state.map.hasLayer(targetLayer)) {
-      targetLayer.addTo(state.map);
-    }
-
-    if (window.innerWidth <= MOBILE_BREAKPOINT) {
-      setDrawerCollapsed(true);
-    }
-
-    state.lastTriggerEl = triggerEl || null;
-    state.shouldFocusPopup = true;
-
-    const targetZoom = Math.max(state.map.getZoom(), 7);
-    state.map.setView([facility.latitude, facility.longitude], targetZoom, {
-      animate: false,
-    });
-    entry.hitMarker.openPopup();
-    announce(`Opened details for ${entry.ariaLabel}`);
-  }
-
   function getSortedFacilities(sourceList) {
     const list = sourceList || state.filtered;
     const key = state.sortKey;
@@ -1313,59 +1239,20 @@
     }
   }
 
-  function renderFacilityDirectory(facilities) {
-    const statusEl = document.getElementById("directory-status");
-    const listEl = document.getElementById("facility-directory-list");
-    if (statusEl) {
-      statusEl.textContent = `Showing ${formatNumber(facilities.length)} of ${formatNumber(state.facilities.length)} facilities`;
-    }
-    if (!listEl) return;
-
-    listEl.innerHTML = "";
-
-    if (!facilities.length) {
-      const empty = document.createElement("p");
-      empty.className = "directory-empty";
-      empty.textContent = "No facilities match the current filters.";
-      listEl.appendChild(empty);
-      return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    for (const facility of facilities) {
-      const isHigh = facility.risk_tier === "high_stress";
-      const badgeClass = isHigh ? "risk-badge-high" : "risk-badge-standard";
-      const badgeText = isHigh ? "High Stress" : "Standard";
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "directory-item";
-      btn.setAttribute("role", "listitem");
-      btn.innerHTML = `
-        <span class="directory-item-header">
-          <span class="directory-item-name">${escapeHtml(facility.name)}</span>
-          <span class="risk-badge ${badgeClass}">${badgeText}</span>
-        </span>
-        <span class="directory-item-meta">
-          ${escapeHtml(facility.state)} &middot; ${escapeHtml(facility.jurisdiction)} &middot; Pop ${formatNumber(facility.population)} &middot; PREA ${formatNumber(facility.prea_incidents)}
-        </span>
-      `;
-      btn.addEventListener("click", () => focusFacility(facility, btn));
-      fragment.appendChild(btn);
-    }
-
-    listEl.appendChild(fragment);
-  }
-
   function toggleCompare(id, checked) {
     if (!state.facilityById.has(id)) return;
     const idx = state.compareIds.indexOf(id);
+    let added = false;
     if (checked) {
       if (idx === -1 && state.compareIds.length < MAX_COMPARE) {
         state.compareIds.push(id);
+        added = true;
       }
     } else if (idx !== -1) {
       state.compareIds.splice(idx, 1);
+    }
+    if (added && !state.drawerOpen) {
+      setFacilityDrawerOpen(true, false);
     }
     renderCompareTray();
     renderTable();
@@ -1442,7 +1329,6 @@
 
     state.filtered = filtered;
     renderMarkers(filtered);
-    renderFacilityDirectory(filtered);
     renderTable();
 
     const badge = document.getElementById("visible-count-badge");
@@ -1453,11 +1339,6 @@
     const fitBtn = document.getElementById("fit-results-btn");
     if (fitBtn) {
       fitBtn.disabled = filtered.length === 0;
-    }
-
-    const exportBtn = document.getElementById("export-csv-btn");
-    if (exportBtn) {
-      exportBtn.disabled = filtered.length === 0;
     }
 
     const emptyStateEl = document.getElementById("filter-empty-state");
@@ -1757,16 +1638,6 @@
       }
     });
 
-    // Mobile filter drawer toggle
-    const mobileFiltersToggle = document.getElementById("mobile-filters-toggle");
-    const filterControlsGroup = document.getElementById("filter-controls-group");
-    if (mobileFiltersToggle && filterControlsGroup) {
-      mobileFiltersToggle.addEventListener("click", () => {
-        const isOpen = filterControlsGroup.classList.toggle("is-open");
-        mobileFiltersToggle.setAttribute("aria-expanded", String(isOpen));
-      });
-    }
-
     // Navigation link highlighting & opening methodology details when clicked
     const navLinks = document.querySelectorAll(".drawer-nav .nav-link");
     navLinks.forEach((link) => {
@@ -1795,7 +1666,7 @@
       L.DomEvent.disableScrollPropagation(filterBarEl);
     }
 
-    // Desktop collapse/expand toggle for the floating filter bar
+    // Unified collapse/expand toggle for the floating filter bar (desktop and mobile)
     const toggleFiltersBtn = document.getElementById("toggle-filters-btn");
     if (toggleFiltersBtn && filterBarEl) {
       toggleFiltersBtn.addEventListener("click", () => {
@@ -1804,13 +1675,11 @@
       });
     }
 
-    // Search and filter inputs (two-way synced between floating filter bar and Facility Directory)
+    // Search and filter inputs
     const searchInput = document.getElementById("search-input");
-    const dirSearchInput = document.getElementById("facility-search");
     const autocompleteList = document.getElementById("facility-autocomplete");
     const stateSelect = document.getElementById("filter-state");
     const tierSelect = document.getElementById("filter-tier");
-    const dirRiskSelect = document.getElementById("risk-filter");
     const jurSelect = document.getElementById("filter-jurisdiction");
     const psychSelect = document.getElementById("filter-psych");
     const occupancySelect = document.getElementById("filter-occupancy");
@@ -1819,17 +1688,25 @@
     const fitBtn = document.getElementById("fit-results-btn");
     const resetBtn = document.getElementById("reset-filters-btn");
     const emptyResetBtn = document.getElementById("empty-reset-btn");
-    const exportBtn = document.getElementById("export-csv-btn");
 
     // Skip links focus routing
     const skipToDirectory = document.getElementById("skip-to-directory");
     if (skipToDirectory) {
       skipToDirectory.addEventListener("click", (e) => {
         e.preventDefault();
-        setDrawerCollapsed(false);
-        if (dirSearchInput) {
-          dirSearchInput.focus();
-          dirSearchInput.scrollIntoView({ block: "center" });
+        if (searchInput) {
+          searchInput.focus();
+        }
+      });
+    }
+
+    const skipToDrawer = document.getElementById("skip-to-drawer");
+    if (skipToDrawer) {
+      skipToDrawer.addEventListener("click", (e) => {
+        e.preventDefault();
+        const drawerToggleBtn = document.getElementById("facility-drawer-toggle-btn");
+        if (drawerToggleBtn) {
+          drawerToggleBtn.focus();
         }
       });
     }
@@ -1869,10 +1746,8 @@
         minPrea: 0,
       };
       if (searchInput) searchInput.value = "";
-      if (dirSearchInput) dirSearchInput.value = "";
       if (stateSelect) stateSelect.value = "all";
       if (tierSelect) tierSelect.value = "all";
-      if (dirRiskSelect) dirRiskSelect.value = "all";
       if (jurSelect) jurSelect.value = "all";
       if (psychSelect) psychSelect.value = "all";
       if (occupancySelect) occupancySelect.value = "0";
@@ -1885,9 +1760,6 @@
     if (searchInput) {
       searchInput.addEventListener("input", (e) => {
         state.filters.query = e.target.value;
-        if (dirSearchInput && dirSearchInput.value !== e.target.value) {
-          dirSearchInput.value = e.target.value;
-        }
         applyFilters();
         renderAutocomplete(e.target.value);
       });
@@ -1930,16 +1802,6 @@
       });
     }
 
-    if (dirSearchInput) {
-      dirSearchInput.addEventListener("input", (e) => {
-        state.filters.query = e.target.value;
-        if (searchInput && searchInput.value !== e.target.value) {
-          searchInput.value = e.target.value;
-        }
-        applyFilters();
-      });
-    }
-
     if (autocompleteList) {
       autocompleteList.addEventListener("mousedown", (e) => {
         const item = e.target.closest(".autocomplete-item");
@@ -1969,19 +1831,6 @@
     if (tierSelect) {
       tierSelect.addEventListener("change", (e) => {
         state.filters.tier = e.target.value;
-        if (dirRiskSelect && dirRiskSelect.value !== e.target.value) {
-          dirRiskSelect.value = e.target.value;
-        }
-        applyFilters();
-      });
-    }
-
-    if (dirRiskSelect) {
-      dirRiskSelect.addEventListener("change", (e) => {
-        state.filters.tier = e.target.value;
-        if (tierSelect && tierSelect.value !== e.target.value) {
-          tierSelect.value = e.target.value;
-        }
         applyFilters();
       });
     }
@@ -2031,10 +1880,6 @@
 
     if (emptyResetBtn) {
       emptyResetBtn.addEventListener("click", resetAllFilters);
-    }
-
-    if (exportBtn) {
-      exportBtn.addEventListener("click", exportFilteredCsv);
     }
 
     // Bottom facility drawer controls

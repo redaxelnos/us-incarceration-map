@@ -33,7 +33,8 @@
 </head>
 <body>
   <nav class="skip-links" aria-label="Skip links">
-    <a class="skip-link" id="skip-to-directory" href="#facility-directory">Skip to Facility Directory</a>
+    <a class="skip-link" id="skip-to-directory" href="#facility-filter-bar">Skip to Facility Search &amp; Filters</a>
+    <a class="skip-link" id="skip-to-drawer" href="#facility-drawer">Skip to Facility Data Table</a>
     <a class="skip-link" id="skip-to-map-controls" href="#map-pan-toolbar">Skip to Map Controls</a>
     <a class="skip-link" id="skip-to-layer-controls" href="#map-container">Skip to Layer Controls</a>
   </nav>
@@ -93,17 +94,6 @@
               </svg>
               <span>Methodology</span>
             </a>
-            <a class="nav-link" href="#facility-directory" data-section="directory">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="8" y1="6" x2="21" y2="6"></line>
-                <line x1="8" y1="12" x2="21" y2="12"></line>
-                <line x1="8" y1="18" x2="21" y2="18"></line>
-                <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                <line x1="3" y1="18" x2="3.01" y2="18"></line>
-              </svg>
-              <span>Facility Directory</span>
-            </a>
             <a class="nav-link" href="#coefficients" data-section="coefficients">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" y1="20" x2="18" y2="10"></line>
@@ -138,35 +128,6 @@
                 <p>Loading provenance and vintage records…</p>
               </div>
             </details>
-          </section>
-
-          <!-- Synced Keyboard Facility Directory -->
-          <section id="facility-directory" class="directory-card" aria-label="Facility Directory">
-            <div class="directory-header">
-              <h2 class="directory-title">Facility Directory</h2>
-              <p id="directory-status" class="directory-status tabular-nums" aria-live="polite">
-                Loading facilities…
-              </p>
-            </div>
-            <div class="directory-controls">
-              <label for="facility-search" class="sr-only">Search facilities by name, state, or jurisdiction</label>
-              <input
-                id="facility-search"
-                class="directory-search"
-                type="search"
-                placeholder="Filter directory by name, state, or jurisdiction..."
-                autocomplete="off"
-              />
-              <label for="risk-filter" class="sr-only">Filter directory by risk group</label>
-              <select id="risk-filter" class="directory-select" aria-label="Filter directory by risk group">
-                <option value="all">All Risk Groups</option>
-                <option value="high_stress">High Stress / PREA Concern</option>
-                <option value="standard">Standard Facility</option>
-              </select>
-            </div>
-            <div id="facility-directory-list" class="directory-list" role="list">
-              <!-- Populated dynamically from data/facilities.json -->
-            </div>
           </section>
 
           <!-- Published Model Coefficients Diverging Bar Chart -->
@@ -229,8 +190,8 @@
         <!-- Leaflet Map Container -->
         <div id="map-container" class="map-container" role="region" aria-label="Interactive US correctional facilities map"></div>
 
-        <!-- Floating Top-Left Search, Filter & Export Toolbar -->
-        <section id="facility-filter-bar" class="filter-bar" aria-label="Search and filter facilities">
+        <!-- Floating Top-Left Search & Filter Toolbar -->
+        <section id="facility-filter-bar" class="filter-bar is-collapsed" aria-label="Search and filter facilities">
           <div class="filter-primary-row">
             <button
               id="mobile-drawer-open"
@@ -276,26 +237,21 @@
 
             <button
               id="toggle-filters-btn"
-              class="icon-btn desktop-only"
-              type="button"
-              aria-expanded="true"
-              aria-controls="filter-controls-group"
-              aria-label="Collapse or expand filter controls"
-              title="Collapse or expand filters"
-            >
-              <svg class="toggle-filters-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="18 15 12 9 6 15"></polyline>
-              </svg>
-            </button>
-
-            <button
-              id="mobile-filters-toggle"
-              class="secondary-btn mobile-only"
+              class="secondary-btn"
               type="button"
               aria-expanded="false"
               aria-controls="filter-controls-group"
+              aria-label="Toggle filter controls"
+              title="Show or hide filter dropdowns"
             >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+              </svg>
               <span>Filters</span>
+            </button>
+
+            <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
+              Reset
             </button>
           </div>
 
@@ -357,19 +313,6 @@
               </svg>
               <span>Fit results</span>
             </button>
-
-            <button id="reset-filters-btn" class="secondary-btn is-hidden" type="button" title="Reset all filters">
-              Reset
-            </button>
-
-            <button id="export-csv-btn" class="primary-btn" type="button">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-              <span>Export CSV</span>
-            </button>
           </div>
 
           <div id="filter-empty-state" class="filter-empty-state is-hidden" role="status">
@@ -406,13 +349,13 @@
       </div>
 
       <!-- Collapsible Bottom Facility Data Drawer -->
-      <section id="facility-drawer" class="facility-drawer" aria-label="Verified facilities data table">
+      <section id="facility-drawer" class="facility-drawer collapsed" aria-label="Verified facilities data table">
         <div class="facility-drawer-toolbar">
           <button
             type="button"
             id="facility-drawer-toggle-btn"
             class="facility-drawer-toggle-btn"
-            aria-expanded="true"
+            aria-expanded="false"
             aria-controls="facility-drawer-body"
           >
             <svg class="facility-drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
