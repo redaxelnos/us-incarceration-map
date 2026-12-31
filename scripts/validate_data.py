@@ -4,14 +4,29 @@
 from __future__ import annotations
 
 import collections
+import datetime
+import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 FACILITIES_PATH = ROOT / "data" / "facilities.json"
 MANIFEST_PATH = ROOT / "data" / "data_manifest.json"
+
+PLACEHOLDER_VINTAGE_TERMS = (
+    "unspecified",
+    "pending",
+    "tbd",
+    "unknown",
+    "placeholder",
+)
+YEAR_PATTERN = re.compile(r"\b(?:19|20)\d{2}\b")
+ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
     "name": (str,),
@@ -27,10 +42,23 @@ REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
     "max_custody": (int, float),
     "prea_incidents": (int,),
     "risk_tier": (str,),
+    "metrics_status": (str,),
 }
+
+METRIC_TUPLE_FIELDS: tuple[str, ...] = (
+    "population",
+    "occupancy",
+    "staff_ratio",
+    "psychiatric_unit",
+    "active_programs",
+    "max_custody",
+    "prea_incidents",
+    "risk_tier",
+)
 
 VALID_JURISDICTIONS = {"STATE", "FEDERAL", "COUNTY"}
 VALID_RISK_TIERS = {"high_stress", "standard"}
+VALID_METRICS_STATUSES = {"verified", "unverified_duplicate_join"}
 
 # Bounding box covering all 50 US states (including Hawaii and Alaska) and DC/territories
 US_LAT_MIN, US_LAT_MAX = 18.0, 72.0
@@ -43,23 +71,62 @@ def _is_valid_type(value: object, expected_types: tuple[type, ...]) -> bool:
     return isinstance(value, expected_types)
 
 
-def validate() -> list[str]:
+def _validate_iso_date(value: object) -> str | None:
+    if not isinstance(value, str) or not ISO_DATE_PATTERN.match(value):
+        return f"Manifest 'last_verified' must be an ISO-8601 YYYY-MM-DD date, got {value!r}."
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return f"Manifest 'last_verified' is not a valid calendar date: {value!r}."
+    return None
+
+
+def _validate_https_url(value: object, idx: int) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return f"Manifest sources[{idx}] missing non-empty 'url'."
+    parsed = urlparse(value.strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        return f"Manifest sources[{idx}] 'url' must be a valid https:// URL, got {value!r}."
+    return None
+
+
+def _validate_vintage(value: object, idx: int) -> list[str]:
+    if not isinstance(value, str) or not value.strip():
+        return [f"Manifest sources[{idx}] missing non-empty 'vintage'."]
+    lowered = value.lower()
+    vintage_errors = [
+        f"Manifest sources[{idx}] 'vintage' contains placeholder text ({term!r}): {value!r}."
+        for term in PLACEHOLDER_VINTAGE_TERMS
+        if term in lowered
+    ]
+    if not YEAR_PATTERN.search(value):
+        vintage_errors.append(
+            f"Manifest sources[{idx}] 'vintage' must include a four-digit survey/audit year: {value!r}."
+        )
+    return vintage_errors
+
+
+def validate(
+    facilities_path: Path = FACILITIES_PATH,
+    manifest_path: Path = MANIFEST_PATH,
+) -> list[str]:
     errors: list[str] = []
 
-    if not FACILITIES_PATH.is_file():
-        return [f"Missing facilities dataset: {FACILITIES_PATH}"]
-    if not MANIFEST_PATH.is_file():
-        return [f"Missing data manifest: {MANIFEST_PATH}"]
+    if not facilities_path.is_file():
+        return [f"Missing facilities dataset: {facilities_path}"]
+    if not manifest_path.is_file():
+        return [f"Missing data manifest: {manifest_path}"]
+
+    raw_facilities_bytes = facilities_path.read_bytes()
+    try:
+        facilities = json.loads(raw_facilities_bytes.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"Invalid JSON in {facilities_path}: {exc}"]
 
     try:
-        facilities = json.loads(FACILITIES_PATH.read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return [f"Invalid JSON in {FACILITIES_PATH}: {exc}"]
-
-    try:
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON in {MANIFEST_PATH}: {exc}"]
+        return [f"Invalid JSON in {manifest_path}: {exc}"]
 
     if not isinstance(facilities, list):
         errors.append("data/facilities.json must contain a JSON array.")
@@ -74,9 +141,12 @@ def validate() -> list[str]:
         f"Manifest missing required key: '{key}'"
         for key in (
             "dataset_version",
+            "last_verified",
+            "dataset_sha256",
             "total_facilities",
             "tier_counts",
             "jurisdiction_counts",
+            "metric_collision_summary",
             "regression_sample_size",
             "sources",
             "published_model_coefficients",
@@ -85,18 +155,50 @@ def validate() -> list[str]:
         if key not in manifest
     )
 
+    if "last_verified" in manifest:
+        date_err = _validate_iso_date(manifest["last_verified"])
+        if date_err:
+            errors.append(date_err)
+
+    if "dataset_sha256" in manifest:
+        declared_sha = manifest["dataset_sha256"]
+        actual_sha = hashlib.sha256(raw_facilities_bytes).hexdigest()
+        if not isinstance(declared_sha, str) or not SHA256_PATTERN.match(declared_sha):
+            errors.append(
+                f"Manifest 'dataset_sha256' must be a 64-char lowercase hex digest, got {declared_sha!r}."
+            )
+        elif declared_sha != actual_sha:
+            errors.append(
+                f"Manifest 'dataset_sha256' mismatch: manifest declares {declared_sha}, "
+                f"actual data/facilities.json SHA-256 is {actual_sha}."
+            )
+
+    notes = manifest.get("methodology_notes")
+    if not isinstance(notes, dict) or not str(notes.get("duplicate_metrics", "")).strip():
+        errors.append("Manifest 'methodology_notes.duplicate_metrics' must be a non-empty string.")
+
     if not isinstance(manifest.get("sources"), list) or not manifest["sources"]:
         errors.append("Manifest 'sources' must be a non-empty list.")
     else:
         for idx, src in enumerate(manifest["sources"]):
+            if not isinstance(src, dict):
+                errors.append(f"Manifest sources[{idx}] must be a JSON object.")
+                continue
             errors.extend(
                 f"Manifest sources[{idx}] missing non-empty '{field}'."
-                for field in ("name", "short_name", "vintage")
-                if not isinstance(src, dict) or not str(src.get(field, "")).strip()
+                for field in ("name", "short_name")
+                if not str(src.get(field, "")).strip()
             )
+            errors.extend(_validate_vintage(src.get("vintage"), idx))
+            url_err = _validate_https_url(src.get("url"), idx)
+            if url_err:
+                errors.append(url_err)
 
     tier_counts: collections.Counter[str] = collections.Counter()
     jurisdiction_counts: collections.Counter[str] = collections.Counter()
+    metric_groups: dict[tuple[object, ...], list[tuple[int, dict[str, object]]]] = (
+        collections.defaultdict(list)
+    )
 
     for idx, record in enumerate(facilities):
         if not isinstance(record, dict):
@@ -159,6 +261,88 @@ def validate() -> list[str]:
         else:
             tier_counts[risk_tier] += 1
 
+        metrics_status = record.get("metrics_status")
+        if metrics_status not in VALID_METRICS_STATUSES:
+            errors.append(f"Record {idx} invalid metrics_status: {metrics_status!r}")
+
+        collision_group_id = record.get("collision_group_id")
+        if collision_group_id is not None and (
+            not isinstance(collision_group_id, str) or not collision_group_id.strip()
+        ):
+            errors.append(
+                f"Record {idx} ({record.get('name')}): collision_group_id must be a non-empty string or null."
+            )
+
+        if all(
+            field in record and _is_valid_type(record[field], REQUIRED_FACILITY_FIELDS[field])
+            for field in METRIC_TUPLE_FIELDS
+        ):
+            metric_tuple = tuple(record[field] for field in METRIC_TUPLE_FIELDS)
+            metric_groups[metric_tuple].append((idx, record))
+
+    # Detect 8-metric tuple collisions and enforce explicit verification annotations
+    verified_facilities = 0
+    flagged_facilities = 0
+    collision_groups = 0
+    cross_state_collision_groups = 0
+    cross_state_flagged_facilities = 0
+    seen_group_ids: dict[str, tuple[object, ...]] = {}
+
+    for metric_tuple, members in metric_groups.items():
+        if len(members) == 1:
+            idx, rec = members[0]
+            if rec.get("metrics_status") != "verified":
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}): unique 8-metric tuple must have "
+                    f"metrics_status='verified', got {rec.get('metrics_status')!r}."
+                )
+            if rec.get("collision_group_id") is not None:
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}): unique 8-metric tuple must have "
+                    f"collision_group_id=null, got {rec.get('collision_group_id')!r}."
+                )
+            verified_facilities += 1
+            continue
+
+        collision_groups += 1
+        flagged_facilities += len(members)
+        states = {str(rec.get("state", "")) for _, rec in members}
+        if len(states) > 1:
+            cross_state_collision_groups += 1
+            cross_state_flagged_facilities += len(members)
+
+        group_ids: set[str] = set()
+        for idx, rec in members:
+            status = rec.get("metrics_status")
+            if status != "unverified_duplicate_join":
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}, {rec.get('state')}): shares an identical "
+                    f"8-metric tuple with {len(members) - 1} other facility record(s) but has "
+                    f"metrics_status={status!r} instead of 'unverified_duplicate_join'."
+                )
+            cgid = rec.get("collision_group_id")
+            if not isinstance(cgid, str) or not cgid.strip():
+                errors.append(
+                    f"Record {idx} ({rec.get('name')}, {rec.get('state')}): colliding 8-metric "
+                    f"tuple record is missing a non-empty 'collision_group_id'."
+                )
+            else:
+                group_ids.add(cgid)
+
+        if len(group_ids) > 1:
+            names = ", ".join(f"{rec.get('name')} ({rec.get('state')})" for _, rec in members)
+            errors.append(
+                f"Colliding 8-metric tuple [{names}] has inconsistent collision_group_id values: "
+                f"{sorted(group_ids)}."
+            )
+        elif len(group_ids) == 1:
+            cgid = next(iter(group_ids))
+            if cgid in seen_group_ids and seen_group_ids[cgid] != metric_tuple:
+                errors.append(
+                    f"Duplicate collision_group_id {cgid!r} reused across distinct 8-metric tuples."
+                )
+            seen_group_ids[cgid] = metric_tuple
+
     # Verify aggregate counts against manifest
     expected_total = manifest.get("total_facilities")
     if len(facilities) != expected_total:
@@ -183,6 +367,25 @@ def validate() -> list[str]:
         if jurisdiction_counts[jur] != manifest_jurisdictions.get(jur)
     )
 
+    computed_collision_summary = {
+        "verified_facilities": verified_facilities,
+        "flagged_facilities": flagged_facilities,
+        "unique_metric_tuples": len(metric_groups),
+        "collision_groups": collision_groups,
+        "cross_state_collision_groups": cross_state_collision_groups,
+        "cross_state_flagged_facilities": cross_state_flagged_facilities,
+    }
+    manifest_collision_summary = manifest.get("metric_collision_summary")
+    if not isinstance(manifest_collision_summary, dict):
+        errors.append("Manifest 'metric_collision_summary' must be a JSON object.")
+    else:
+        errors.extend(
+            f"Collision summary mismatch for '{key}': computed {expected_val}, "
+            f"manifest declares {manifest_collision_summary.get(key)}."
+            for key, expected_val in computed_collision_summary.items()
+            if manifest_collision_summary.get(key) != expected_val
+        )
+
     return errors
 
 
@@ -195,10 +398,14 @@ def main() -> int:
         return 1
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    summary = manifest["metric_collision_summary"]
     print(
         f"Data validation PASSED: {manifest['total_facilities']} facilities "
         f"({manifest['tier_counts']['high_stress']} high_stress, "
-        f"{manifest['tier_counts']['standard']} standard)."
+        f"{manifest['tier_counts']['standard']} standard; "
+        f"{summary['verified_facilities']} verified, "
+        f"{summary['flagged_facilities']} flagged across "
+        f"{summary['collision_groups']} collision groups)."
     )
     return 0
 
