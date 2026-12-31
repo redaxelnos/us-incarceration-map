@@ -56,10 +56,11 @@
   ]);
 
   const LINK_ICON_SVG =
-    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>' +
-    '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>' +
-    "</svg>";
+    '<svg width="13" height="13" aria-hidden="true"><use href="#icon-link"></use></svg>';
+
+  const TABLE_ROW_HEIGHT = 34;
+  const TABLE_OVERSCAN = 8;
+  const TABLE_DEFAULT_VIEWPORT_HEIGHT = 260;
 
   const CHECK_ICON_SVG =
     '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -70,6 +71,7 @@
     facilities: [],
     facilityIndex: [],
     filtered: [],
+    sortedFiltered: [],
     facilityById: new Map(),
     markerById: new Map(),
     manifest: null,
@@ -86,6 +88,9 @@
     activeFacilityId: null,
     compareIds: [],
     drawerOpen: false,
+    tableDirty: false,
+    renderTableCount: 0,
+    tableWindow: { start: -1, end: -1 },
     autocompleteResults: [],
     autocompleteActiveIndex: -1,
     filters: {
@@ -169,6 +174,29 @@
       const gid = raw.collision_group_id || null;
       const collisionGroupSize = gid ? groupSizes.get(gid) || 1 : 1;
       const collisionStateCount = gid && groupStates.has(gid) ? groupStates.get(gid).size : 1;
+      const flagged = isFlaggedDuplicate(raw);
+      const nameTitle = formatTitleCase(raw.name);
+      const idEsc = escapeHtml(id);
+      const nameEsc = escapeHtml(raw.name);
+      const nameTitleEsc = escapeHtml(nameTitle);
+      const stateEsc = escapeHtml(raw.state);
+      const stateTitleEsc = escapeHtml(formatTitleCase(raw.state));
+      const stateAbbrEsc = escapeHtml(stateAbbr);
+      const jurisdictionEsc = escapeHtml(raw.jurisdiction);
+      const jurisdictionTitleEsc = escapeHtml(formatTitleCase(raw.jurisdiction));
+      const populationFmt = formatNumber(raw.population);
+      const occupancyFmt = `${formatFixed1(raw.occupancy)}%`;
+      const staffRatioFmt = formatFixed1(raw.staff_ratio);
+      const activeProgramsFmt = formatNumber(raw.active_programs);
+      const maxCustodyFmt = `${formatFixed1(raw.max_custody)}%`;
+      const preaIncidentsFmt = formatNumber(raw.prea_incidents);
+      const psychText = raw.psychiatric_unit ? "Yes" : "No";
+      const psychClass = raw.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
+      const preaClass = raw.prea_incidents >= 12 ? " cell-prea-high" : "";
+      const isHighStress = raw.risk_tier === "high_stress";
+      const tableFlagBadgeHtml = flagged
+        ? `<span class="metric-flag-badge" title="Unverified duplicate metrics: identical values shared across ${formatNumber(collisionGroupSize)} facilities in the source export (${escapeHtml(gid || "")}).">Unverified Duplicate</span>`
+        : "";
 
       const enriched = Object.assign({}, raw, {
         id,
@@ -177,6 +205,27 @@
         collisionGroupSize,
         collisionStateCount,
         collisionCrossState: collisionStateCount > 1,
+        isFlagged: flagged,
+        idEsc,
+        nameTitle,
+        nameEsc,
+        nameTitleEsc,
+        stateEsc,
+        stateTitleEsc,
+        stateAbbrEsc,
+        jurisdictionEsc,
+        jurisdictionTitleEsc,
+        populationFmt,
+        occupancyFmt,
+        staffRatioFmt,
+        activeProgramsFmt,
+        maxCustodyFmt,
+        preaIncidentsFmt,
+        psychText,
+        psychClass,
+        preaClass,
+        isHighStress,
+        tableFlagBadgeHtml,
       });
       state.facilityById.set(id, enriched);
       return enriched;
@@ -1109,61 +1158,13 @@
     }, 1600);
   }
 
-  function renderTable() {
-    const tbodyEl = document.getElementById("facility-tbody");
+  function updateTableMetadata() {
     const rowCountEl = document.getElementById("drawer-row-count");
     const exportAllCountEl = document.getElementById("export-all-count");
     const exportAllBtn = document.getElementById("export-all-csv-btn");
-    if (!tbodyEl) return;
 
-    const sorted = getSortedFacilities(state.filtered);
-    const compareSet = new Set(state.compareIds);
-    const atLimit = state.compareIds.length >= MAX_COMPARE;
-
-    if (sorted.length === 0) {
-      tbodyEl.innerHTML =
-        '<tr><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
-    } else {
-      const rowsHtml = new Array(sorted.length);
-      for (let i = 0; i < sorted.length; i++) {
-        const f = sorted[i];
-        const isChecked = compareSet.has(f.id);
-        const isDisabled = !isChecked && atLimit;
-        const isActive = f.id === state.activeFacilityId;
-        const flagged = isFlaggedDuplicate(f);
-        const rowClasses = [];
-        if (isActive) rowClasses.push("active-row");
-        if (flagged) rowClasses.push("flagged-row");
-        const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
-        const preaClass = f.prea_incidents >= 12 ? " cell-prea-high" : "";
-        const psychClass = f.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
-        const checkboxTitle = isDisabled
-          ? "Maximum 4 facilities can be compared"
-          : isChecked
-          ? "Remove from comparison"
-          : "Add to comparison";
-        const flagBadge = flagged
-          ? `<span class="metric-flag-badge" title="Unverified duplicate metrics: identical values shared across ${formatNumber(f.collisionGroupSize)} facilities in the source export (${escapeHtml(f.collision_group_id || "")}).">Unverified Duplicate</span>`
-          : "";
-
-        rowsHtml[i] =
-          `<tr data-id="${escapeHtml(f.id)}"${rowClassAttr}>` +
-          `<td class="col-check"><input type="checkbox" class="compare-checkbox" data-id="${escapeHtml(f.id)}" aria-label="Compare ${escapeHtml(formatTitleCase(f.name))}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
-          `<td class="cell-facility"><span class="cell-facility-name">${escapeHtml(formatTitleCase(f.name))}</span>${flagBadge}</td>` +
-          `<td class="cell-muted" title="${escapeHtml(formatTitleCase(f.state))}">${escapeHtml(f.stateAbbr)}</td>` +
-          `<td class="cell-muted">${escapeHtml(formatTitleCase(f.jurisdiction))}</td>` +
-          `<td class="num">${formatNumber(f.population)}</td>` +
-          `<td class="num">${formatFixed1(f.occupancy)}%</td>` +
-          `<td class="num">${formatFixed1(f.staff_ratio)}</td>` +
-          `<td class="${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</td>` +
-          `<td class="num">${formatNumber(f.active_programs)}</td>` +
-          `<td class="num">${formatFixed1(f.max_custody)}%</td>` +
-          `<td class="num${preaClass}">${formatNumber(f.prea_incidents)}</td>` +
-          `<td class="col-action"><button type="button" class="row-copy-btn" data-id="${escapeHtml(f.id)}" title="Copy direct link to this facility" aria-label="Copy link to ${escapeHtml(formatTitleCase(f.name))}">${LINK_ICON_SVG}</button></td>` +
-          "</tr>";
-      }
-      tbodyEl.innerHTML = rowsHtml.join("");
-    }
+    state.sortedFiltered = getSortedFacilities(state.filtered);
+    const totalFiltered = state.sortedFiltered.length;
 
     if (rowCountEl) {
       const total = state.facilities.length;
@@ -1188,13 +1189,137 @@
     }
 
     if (exportAllCountEl) {
-      exportAllCountEl.textContent = `${formatNumber(sorted.length)} ${sorted.length === 1 ? "row" : "rows"}`;
+      exportAllCountEl.textContent = `${formatNumber(totalFiltered)} ${totalFiltered === 1 ? "row" : "rows"}`;
     }
     if (exportAllBtn) {
-      exportAllBtn.disabled = sorted.length === 0;
+      exportAllBtn.disabled = totalFiltered === 0;
     }
 
     updateSortHeaders();
+  }
+
+  function renderTableWindow(force) {
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (!tbodyEl) return;
+
+    const sorted = state.sortedFiltered;
+    const total = sorted.length;
+
+    if (total === 0) {
+      if (force || state.tableWindow.start !== 0 || state.tableWindow.end !== 0) {
+        state.tableWindow.start = 0;
+        state.tableWindow.end = 0;
+        tbodyEl.innerHTML =
+          '<tr class="facility-table-empty-row"><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
+      }
+      return;
+    }
+
+    const wrap = document.querySelector(".drawer-table-wrap");
+    const scrollTop = wrap ? wrap.scrollTop : 0;
+    const viewportHeight =
+      wrap && wrap.clientHeight > 0 ? wrap.clientHeight : TABLE_DEFAULT_VIEWPORT_HEIGHT;
+
+    const startIdx = Math.max(0, Math.floor(scrollTop / TABLE_ROW_HEIGHT) - TABLE_OVERSCAN);
+    const endIdx = Math.min(
+      total,
+      Math.ceil((scrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + TABLE_OVERSCAN
+    );
+
+    if (!force && startIdx === state.tableWindow.start && endIdx === state.tableWindow.end) {
+      return;
+    }
+
+    state.tableWindow.start = startIdx;
+    state.tableWindow.end = endIdx;
+
+    const compareSet = new Set(state.compareIds);
+    const atLimit = state.compareIds.length >= MAX_COMPARE;
+    const parts = [];
+
+    if (startIdx > 0) {
+      parts.push(
+        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="12" style="height:${startIdx * TABLE_ROW_HEIGHT}px"></td></tr>`
+      );
+    }
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const f = sorted[i];
+      const isChecked = compareSet.has(f.id);
+      const isDisabled = !isChecked && atLimit;
+      const isActive = f.id === state.activeFacilityId;
+      const rowClasses = [];
+      if (isActive) rowClasses.push("active-row");
+      if (f.isFlagged) rowClasses.push("flagged-row");
+      const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
+      const checkboxTitle = isDisabled
+        ? "Maximum 4 facilities can be compared"
+        : isChecked
+        ? "Remove from comparison"
+        : "Add to comparison";
+
+      parts.push(
+        `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
+          `<td class="col-check"><input type="checkbox" class="compare-checkbox" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
+          `<td class="cell-facility" title="${f.nameTitleEsc}"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</td>` +
+          `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
+          `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
+          `<td class="num">${f.populationFmt}</td>` +
+          `<td class="num">${f.occupancyFmt}</td>` +
+          `<td class="num">${f.staffRatioFmt}</td>` +
+          `<td class="${f.psychClass}">${f.psychText}</td>` +
+          `<td class="num">${f.activeProgramsFmt}</td>` +
+          `<td class="num">${f.maxCustodyFmt}</td>` +
+          `<td class="num${f.preaClass}">${f.preaIncidentsFmt}</td>` +
+          `<td class="col-action"><button type="button" class="row-copy-btn" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
+          "</tr>"
+      );
+    }
+
+    if (endIdx < total) {
+      parts.push(
+        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="12" style="height:${(total - endIdx) * TABLE_ROW_HEIGHT}px"></td></tr>`
+      );
+    }
+
+    tbodyEl.innerHTML = parts.join("");
+  }
+
+  function renderTable(options) {
+    const opts = options || {};
+    state.renderTableCount += 1;
+    if (!opts.skipSort) {
+      updateTableMetadata();
+    }
+    state.tableDirty = false;
+    state.tableWindow.start = -1;
+    state.tableWindow.end = -1;
+    if (opts.resetScroll) {
+      const wrap = document.querySelector(".drawer-table-wrap");
+      if (wrap) wrap.scrollTop = 0;
+    }
+    renderTableWindow(true);
+  }
+
+  function syncCompareCheckboxes() {
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (!tbodyEl) return;
+    const compareSet = new Set(state.compareIds);
+    const atLimit = state.compareIds.length >= MAX_COMPARE;
+    const checkboxes = tbodyEl.querySelectorAll(".compare-checkbox");
+    for (let i = 0; i < checkboxes.length; i++) {
+      const cb = checkboxes[i];
+      const id = cb.getAttribute("data-id");
+      const isChecked = compareSet.has(id);
+      const isDisabled = !isChecked && atLimit;
+      cb.checked = isChecked;
+      cb.disabled = isDisabled;
+      cb.title = isDisabled
+        ? "Maximum 4 facilities can be compared"
+        : isChecked
+        ? "Remove from comparison"
+        : "Add to comparison";
+    }
   }
 
   function renderCompareTray() {
@@ -1282,14 +1407,36 @@
 
     const tbodyEl = document.getElementById("facility-tbody");
     if (tbodyEl) {
+      if (opts.scrollRow && state.drawerOpen) {
+        const rowIdx = state.sortedFiltered.findIndex((item) => item.id === id);
+        if (rowIdx !== -1) {
+          const wrap = document.querySelector(".drawer-table-wrap");
+          if (wrap) {
+            const thead = document.querySelector("#facility-table thead");
+            const headerHeight = thead ? thead.offsetHeight : 28;
+            const visibleHeight = Math.max(
+              TABLE_ROW_HEIGHT,
+              (wrap.clientHeight || TABLE_DEFAULT_VIEWPORT_HEIGHT) - headerHeight
+            );
+            const rowTop = rowIdx * TABLE_ROW_HEIGHT;
+            const rowBottom = rowTop + TABLE_ROW_HEIGHT;
+            if (rowTop < wrap.scrollTop || rowBottom > wrap.scrollTop + visibleHeight) {
+              wrap.scrollTop = Math.max(
+                0,
+                rowTop - Math.floor(visibleHeight / 2) + Math.floor(TABLE_ROW_HEIGHT / 2)
+              );
+            }
+          }
+          renderTableWindow(true);
+        }
+      }
       const prevActive = tbodyEl.querySelector("tr.active-row");
-      if (prevActive) prevActive.classList.remove("active-row");
+      if (prevActive && prevActive.getAttribute("data-id") !== id) {
+        prevActive.classList.remove("active-row");
+      }
       const nextActive = tbodyEl.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
       if (nextActive) {
         nextActive.classList.add("active-row");
-        if (opts.scrollRow && state.drawerOpen) {
-          nextActive.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        }
       }
     }
 
@@ -1358,11 +1505,11 @@
       setFacilityDrawerOpen(true, false);
     }
     renderCompareTray();
-    renderTable();
+    syncCompareCheckboxes();
     syncUrlState();
   }
 
-  function setFacilityDrawerOpen(open, syncUrl) {
+  function setFacilityDrawerOpen(open, syncUrl, skipRender) {
     const drawerEl = document.getElementById("facility-drawer");
     const toggleBtn = document.getElementById("facility-drawer-toggle-btn");
     state.drawerOpen = Boolean(open);
@@ -1371,6 +1518,9 @@
     }
     if (toggleBtn) {
       toggleBtn.setAttribute("aria-expanded", state.drawerOpen ? "true" : "false");
+    }
+    if (state.drawerOpen && !skipRender && state.tableDirty) {
+      renderTable({ skipSort: true });
     }
     if (state.map) {
       window.setTimeout(() => state.map.invalidateSize({ animate: false }), 240);
@@ -1436,7 +1586,14 @@
 
     state.filtered = filtered;
     renderMarkers(filtered);
-    renderTable();
+    updateTableMetadata();
+    if (state.drawerOpen) {
+      renderTable({ skipSort: true, resetScroll: true });
+    } else {
+      state.tableDirty = true;
+      const wrap = document.querySelector(".drawer-table-wrap");
+      if (wrap) wrap.scrollTop = 0;
+    }
 
     const badge = document.getElementById("visible-count-badge");
     if (badge) {
@@ -2030,7 +2187,23 @@
     const exportAllCsvBtn = document.getElementById("export-all-csv-btn");
     const exportComparedCsvBtn = document.getElementById("export-compared-csv-btn");
     const tbodyEl = document.getElementById("facility-tbody");
+    const tableWrapEl = document.querySelector(".drawer-table-wrap");
     const compareCardsGridEl = document.getElementById("compare-cards-grid");
+
+    if (tableWrapEl) {
+      let tableScrollRaf = 0;
+      tableWrapEl.addEventListener(
+        "scroll",
+        () => {
+          if (!state.drawerOpen || tableScrollRaf) return;
+          tableScrollRaf = window.requestAnimationFrame(() => {
+            tableScrollRaf = 0;
+            renderTableWindow(false);
+          });
+        },
+        { passive: true }
+      );
+    }
 
     if (facilityDrawerToggleBtn) {
       facilityDrawerToggleBtn.addEventListener("click", () => {
@@ -2048,7 +2221,12 @@
           state.sortKey = key;
           state.sortDir = NUMERIC_SORT_KEYS.has(key) ? "desc" : "asc";
         }
-        renderTable();
+        if (state.drawerOpen) {
+          renderTable({ resetScroll: true });
+        } else {
+          updateTableMetadata();
+          state.tableDirty = true;
+        }
         syncUrlState();
       });
     });
@@ -2110,7 +2288,7 @@
       compareClearBtn.addEventListener("click", () => {
         state.compareIds = [];
         renderCompareTray();
-        renderTable();
+        syncCompareCheckboxes();
         syncUrlState();
       });
     }
@@ -2180,10 +2358,13 @@
       if (state.map) {
         state.map.invalidateSize({ animate: false });
       }
+      if (state.drawerOpen && state.sortedFiltered.length > 0) {
+        renderTableWindow(false);
+      }
     });
   }
 
-  function restoreFromUrl() {
+  function parseUrlState() {
     const params = new URLSearchParams(window.location.search);
 
     const verificationParam = params.get("verification");
@@ -2247,25 +2428,11 @@
     if (verificationSelect && verificationSelect.value !== state.filters.verification) {
       verificationSelect.value = state.filters.verification;
     }
-    if (state.filters.verification !== "verified") {
-      applyFilters();
-    }
 
-    setFacilityDrawerOpen(state.drawerOpen, false);
+    setFacilityDrawerOpen(state.drawerOpen, false, true);
     renderCompareTray();
-    renderTable();
 
-    if (facilityParam && state.facilityById.has(facilityParam)) {
-      window.setTimeout(() => {
-        if (state.map) state.map.invalidateSize({ animate: false });
-        selectFacility(facilityParam, {
-          panMap: true,
-          openPopup: true,
-          scrollRow: true,
-          syncUrl: false,
-        });
-      }, 80);
-    }
+    return facilityParam;
   }
 
   async function bootstrap() {
@@ -2296,8 +2463,20 @@
       renderManifest(manifest);
       populateStateFilter(state.facilities);
       buildFacilityIndex(state.facilities);
+      const facilityParam = parseUrlState();
       applyFilters();
-      restoreFromUrl();
+
+      if (facilityParam && state.facilityById.has(facilityParam)) {
+        window.setTimeout(() => {
+          if (state.map) state.map.invalidateSize({ animate: false });
+          selectFacility(facilityParam, {
+            panMap: true,
+            openPopup: true,
+            scrollRow: true,
+            syncUrl: false,
+          });
+        }, 80);
+      }
 
       window.__US_INCARCERATION_APP__ = {
         facilities: state.facilities,
@@ -2306,6 +2485,10 @@
           Object.assign({}, state, {
             compareIds: state.compareIds.slice(),
           }),
+        getMetrics: () => ({
+          renderTableCount: state.renderTableCount,
+          tableWindow: Object.assign({}, state.tableWindow),
+        }),
         generateCsv,
       };
     } catch (err) {
