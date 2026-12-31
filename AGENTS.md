@@ -54,3 +54,13 @@ ruff format .
 
 - Ruff configuration is defined in `pyproject.toml` (pinned to `ruff==0.17.6` in `.pre-commit-config.yaml`).
 - Do not disable lint rules, add `# noqa` suppressions for fixable issues, or mask failures with `--exit-zero`.
+
+## Release & GitHub Pages Deployment
+
+- GitHub Pages deploys through `.github/workflows/deploy-pages.yml` using GitHub Actions (`build_type: "workflow"`).
+- Only the validated, checksummed, and provenance-attested static assets staged in `_site/` (`index.html`, `styles.css`, `app.js`, `data/`, and `.nojekyll`) are published; `AGENTS.md` (along with `verify_map.py` and `scripts/`) stays excluded from `_site/`.
+- Verify the active GitHub Pages build type with the read-only command:
+
+```bash
+gh api repos/redaxelnos/us-incarceration-map/pages --jq .build_type
+```
