@@ -6,9 +6,18 @@
   const MOBILE_BREAKPOINT = 768;
   const DEFAULT_MAP_CENTER = [39.8283, -98.5795];
   const DEFAULT_MAP_ZOOM = 4;
+  const MIN_MAP_ZOOM = 3;
+  const MAX_MAP_ZOOM = 18;
   const PAN_STEP_PX = 160;
   const HIT_TARGET_RADIUS = 12.5;
   const MAX_COMPARE = 4;
+
+  const VALID_TIERS = new Set(["high_stress", "standard"]);
+  const VALID_JURISDICTIONS = new Set(["STATE", "FEDERAL", "COUNTY"]);
+  const VALID_PSYCH = new Set(["yes", "no"]);
+  const VALID_MIN_OCCUPANCY = new Set([75, 90, 100, 125, 150]);
+  const VALID_PROGRAMS = new Set(["0", "1", "2", "3", "4"]);
+  const VALID_MIN_PREA = new Set([12, 24, 36]);
 
   const STATE_ABBR_MAP = {
     ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
@@ -98,6 +107,8 @@
     tableWindow: { start: -1, end: -1 },
     autocompleteResults: [],
     autocompleteActiveIndex: -1,
+    validStates: new Set(),
+    isRestoringUrl: true,
     filters: {
       query: "",
       verification: "verified",
@@ -627,8 +638,8 @@
     const map = L.map("map-container", {
       center: DEFAULT_MAP_CENTER,
       zoom: DEFAULT_MAP_ZOOM,
-      minZoom: 3,
-      maxZoom: 18,
+      minZoom: MIN_MAP_ZOOM,
+      maxZoom: MAX_MAP_ZOOM,
       zoomControl: true,
       preferCanvas: true,
     });
@@ -654,6 +665,10 @@
       announce(`Map zoom level ${map.getZoom()}`);
     });
 
+    map.on("moveend", () => {
+      if (state.isRestoringUrl) return;
+      syncUrlState();
+    });
     const darkBaseTiles = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       {
@@ -1295,7 +1310,30 @@
     });
   }
 
-  function buildShareUrl(overrideFacilityId) {
+  function parseFiniteNumber(raw) {
+    if (raw === null || raw === undefined) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function isDefaultViewport(center, zoom) {
+    if (
+      !center ||
+      !Number.isFinite(center.lat) ||
+      !Number.isFinite(center.lng) ||
+      !Number.isFinite(zoom)
+    ) {
+      return true;
+    }
+    const latMatches = Math.abs(center.lat - DEFAULT_MAP_CENTER[0]) < 0.05;
+    const lngMatches = Math.abs(center.lng - DEFAULT_MAP_CENTER[1]) < 0.05;
+    const zoomMatches = Math.abs(zoom - DEFAULT_MAP_ZOOM) < 0.001;
+    return latMatches && lngMatches && zoomMatches;
+  }
+
+  function buildUrlParams(overrideFacilityId) {
     const params = new URLSearchParams();
     const facId = overrideFacilityId !== undefined ? overrideFacilityId : state.activeFacilityId;
     if (facId) params.set("facility", facId);
@@ -1306,22 +1344,49 @@
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
+
+    const trimmedQuery = state.filters.query.trim();
+    if (trimmedQuery) params.set("q", trimmedQuery);
+    if (state.filters.state !== "all") params.set("state", state.filters.state);
+    if (state.filters.tier !== "all") params.set("tier", state.filters.tier);
+    if (state.filters.jurisdiction !== "all") {
+      params.set("jurisdiction", state.filters.jurisdiction);
+    }
+    if (state.filters.psych !== "all") params.set("psych", state.filters.psych);
+    if (state.filters.minOccupancy > 0) {
+      params.set("minOccupancy", String(state.filters.minOccupancy));
+    }
+    if (state.filters.programs !== "all") {
+      params.set("programs", String(state.filters.programs));
+    }
+    if (state.filters.minPrea > 0) {
+      params.set("minPrea", String(state.filters.minPrea));
+    }
+
+    if (state.map) {
+      const center = state.map.getCenter();
+      const zoom = state.map.getZoom();
+      if (!isDefaultViewport(center, zoom)) {
+        params.set("lat", center.lat.toFixed(4));
+        params.set("lng", center.lng.toFixed(4));
+        params.set("zoom", String(Number(zoom.toFixed(2))));
+      }
+    }
+
+    return params;
+  }
+
+  function buildShareUrl(overrideFacilityId) {
+    const params = buildUrlParams(overrideFacilityId);
     const base = window.location.href.split("?")[0].split("#")[0];
     const qs = params.toString();
     return qs ? `${base}?${qs}` : base;
   }
 
   function syncUrlState() {
-    const params = new URLSearchParams();
-    if (state.activeFacilityId) params.set("facility", state.activeFacilityId);
-    if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
-    if (state.filters.verification !== "verified") {
-      params.set("verification", state.filters.verification);
-    }
-    params.set("sort", state.sortKey);
-    params.set("dir", state.sortDir);
-    params.set("drawer", state.drawerOpen ? "open" : "closed");
-    const nextRelative = `${window.location.pathname}?${params.toString()}`;
+    const params = buildUrlParams();
+    const qs = params.toString();
+    const nextRelative = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     try {
       window.history.replaceState(null, "", nextRelative);
     } catch (err) {
@@ -1691,6 +1756,7 @@
     const uniqueStates = Array.from(
       new Set(facilities.map((f) => f.state).filter(Boolean))
     ).sort((a, b) => a.localeCompare(b));
+    state.validStates = new Set(uniqueStates);
 
     stateSelect.innerHTML = `<option value="all">State: All (${uniqueStates.length})</option>`;
     for (const st of uniqueStates) {
@@ -1868,7 +1934,7 @@
     if (drawerExportBtn) drawerExportBtn.setAttribute("aria-expanded", "false");
   }
 
-  function applyFilters() {
+  function applyFilters({ syncUrl = true } = {}) {
     const query = state.filters.query.trim().toLowerCase();
     const {
       verification,
@@ -1958,6 +2024,10 @@
     const resetBtn = document.getElementById("reset-filters-btn");
     if (resetBtn) {
       resetBtn.classList.toggle("is-hidden", !hasActiveFilters);
+    }
+
+    if (syncUrl) {
+      syncUrlState();
     }
   }
 
@@ -2753,8 +2823,86 @@
     });
   }
 
+  function syncFilterControlsFromState() {
+    const searchInput = document.getElementById("search-input");
+    const stateSelect = document.getElementById("filter-state");
+    const tierSelect = document.getElementById("filter-tier");
+    const jurSelect = document.getElementById("filter-jurisdiction");
+    const psychSelect = document.getElementById("filter-psych");
+    const occupancySelect = document.getElementById("filter-occupancy");
+    const programsSelect = document.getElementById("filter-programs");
+    const preaSelect = document.getElementById("filter-prea");
+
+    if (searchInput) searchInput.value = state.filters.query;
+    if (stateSelect) stateSelect.value = state.filters.state;
+    if (tierSelect) tierSelect.value = state.filters.tier;
+    if (jurSelect) jurSelect.value = state.filters.jurisdiction;
+    if (psychSelect) psychSelect.value = state.filters.psych;
+    if (occupancySelect) occupancySelect.value = String(state.filters.minOccupancy);
+    if (programsSelect) programsSelect.value = String(state.filters.programs);
+    if (preaSelect) preaSelect.value = String(state.filters.minPrea);
+  }
+
   function parseUrlState() {
     const params = new URLSearchParams(window.location.search);
+
+    const rawQuery = params.get("q");
+    if (rawQuery !== null) {
+      const trimmedQuery = rawQuery.trim();
+      if (trimmedQuery) {
+        state.filters.query = trimmedQuery;
+      }
+    }
+
+    const rawState = params.get("state");
+    if (rawState !== null) {
+      const normalizedState = rawState.trim().toUpperCase();
+      if (state.validStates.has(normalizedState)) {
+        state.filters.state = normalizedState;
+      }
+    }
+
+    const rawTier = params.get("tier");
+    if (rawTier !== null) {
+      const normalizedTier = rawTier.trim().toLowerCase();
+      if (VALID_TIERS.has(normalizedTier)) {
+        state.filters.tier = normalizedTier;
+      }
+    }
+
+    const rawJurisdiction = params.get("jurisdiction");
+    if (rawJurisdiction !== null) {
+      const normalizedJurisdiction = rawJurisdiction.trim().toUpperCase();
+      if (VALID_JURISDICTIONS.has(normalizedJurisdiction)) {
+        state.filters.jurisdiction = normalizedJurisdiction;
+      }
+    }
+
+    const rawPsych = params.get("psych");
+    if (rawPsych !== null) {
+      const normalizedPsych = rawPsych.trim().toLowerCase();
+      if (VALID_PSYCH.has(normalizedPsych)) {
+        state.filters.psych = normalizedPsych;
+      }
+    }
+
+    const parsedMinOccupancy = parseFiniteNumber(params.get("minOccupancy"));
+    if (parsedMinOccupancy !== null && VALID_MIN_OCCUPANCY.has(parsedMinOccupancy)) {
+      state.filters.minOccupancy = parsedMinOccupancy;
+    }
+
+    const rawPrograms = params.get("programs");
+    if (rawPrograms !== null) {
+      const normalizedPrograms = rawPrograms.trim();
+      if (VALID_PROGRAMS.has(normalizedPrograms)) {
+        state.filters.programs = normalizedPrograms;
+      }
+    }
+
+    const parsedMinPrea = parseFiniteNumber(params.get("minPrea"));
+    if (parsedMinPrea !== null && VALID_MIN_PREA.has(parsedMinPrea)) {
+      state.filters.minPrea = parsedMinPrea;
+    }
 
     const verificationParam = params.get("verification");
     const hasExplicitVerification =
@@ -2765,6 +2913,7 @@
       state.filters.verification = verificationParam;
     }
 
+    syncFilterControlsFromState();
     const rawSort = params.get("sort");
     const mappedSort = rawSort ? LEGACY_SORT_KEY_MAP[rawSort] || rawSort : null;
     if (mappedSort && VALID_SORT_KEYS.has(mappedSort)) {
@@ -2821,6 +2970,27 @@
     setFacilityDrawerOpen(state.drawerOpen, false, true);
     renderCompareTray();
 
+    const hasValidFacility = Boolean(facilityParam && state.facilityById.has(facilityParam));
+
+    if (!hasValidFacility && state.map) {
+      const lat = parseFiniteNumber(params.get("lat"));
+      const lng = parseFiniteNumber(params.get("lng"));
+      const zoom = parseFiniteNumber(params.get("zoom"));
+      if (
+        lat !== null &&
+        lng !== null &&
+        zoom !== null &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180 &&
+        zoom >= MIN_MAP_ZOOM &&
+        zoom <= MAX_MAP_ZOOM
+      ) {
+        state.map.setView([lat, lng], zoom, { animate: false });
+      }
+    }
+
     return facilityParam;
   }
 
@@ -2853,7 +3023,8 @@
       populateStateFilter(state.facilities);
       buildFacilityIndex(state.facilities);
       const facilityParam = parseUrlState();
-      applyFilters();
+      applyFilters({ syncUrl: false });
+      state.isRestoringUrl = false;
 
       if (facilityParam && state.facilityById.has(facilityParam)) {
         window.setTimeout(() => {
