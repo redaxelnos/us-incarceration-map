@@ -31,6 +31,7 @@
     programs: "active_programs",
     maxCustody: "max_custody",
     preaIncidents: "prea_incidents",
+    preaRate: "prea_rate",
   };
 
   const VALID_SORT_KEYS = new Set([
@@ -44,6 +45,7 @@
     "active_programs",
     "max_custody",
     "prea_incidents",
+    "prea_rate",
   ]);
 
   const NUMERIC_SORT_KEYS = new Set([
@@ -53,6 +55,28 @@
     "active_programs",
     "max_custody",
     "prea_incidents",
+    "prea_rate",
+  ]);
+
+  const VALID_STATE_SORT_KEYS = new Set([
+    "state",
+    "facilityCount",
+    "totalPopulation",
+    "weightedOccupancy",
+    "highStressShare",
+    "totalPrea",
+    "preaRate",
+    "rateDelta",
+  ]);
+
+  const NUMERIC_STATE_SORT_KEYS = new Set([
+    "facilityCount",
+    "totalPopulation",
+    "weightedOccupancy",
+    "highStressShare",
+    "totalPrea",
+    "preaRate",
+    "rateDelta",
   ]);
 
   const LINK_ICON_SVG =
@@ -83,6 +107,12 @@
     shouldFocusPopup: false,
     sortKey: "prea_incidents",
     sortDir: "desc",
+    stateSortKey: "preaRate",
+    stateSortDir: "desc",
+    drawerView: "facilities",
+    nationalBaseline: null,
+    filteredMetrics: null,
+    stateRollups: [],
     activeFacilityId: null,
     compareIds: [],
     drawerOpen: true,
@@ -131,6 +161,16 @@
     return Number(num).toFixed(1);
   }
 
+  function formatFixed2(num) {
+    return Number(num).toFixed(2);
+  }
+
+  function formatSignedFixed2(num) {
+    const val = Number(num);
+    if (Math.abs(val) < 0.005) return "0.00";
+    return val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
+  }
+
   function enrichFacilities(rawFacilities) {
     const seenIds = new Set();
     state.facilityById.clear();
@@ -145,14 +185,107 @@
       }
       seenIds.add(id);
 
+      const population = Number(raw.population) || 0;
+      const preaIncidents = Number(raw.prea_incidents) || 0;
+      const prea_rate = population > 0 ? (preaIncidents / population) * 100 : 0;
+
       const enriched = Object.assign({}, raw, {
         id,
         idx,
         stateAbbr,
+        prea_rate,
       });
       state.facilityById.set(id, enriched);
       return enriched;
     });
+  }
+
+  function computeAggregateMetrics(facilities) {
+    const list = Array.isArray(facilities) ? facilities : [];
+    const facilityCount = list.length;
+    if (facilityCount === 0) {
+      return {
+        facilityCount: 0,
+        stateCount: 0,
+        totalPopulation: 0,
+        weightedOccupancy: 0,
+        highStressCount: 0,
+        highStressShare: 0,
+        totalPrea: 0,
+        preaRate: 0,
+      };
+    }
+
+    const states = new Set();
+    let totalPopulation = 0;
+    let weightedOccSum = 0;
+    let highStressCount = 0;
+    let totalPrea = 0;
+
+    for (let i = 0; i < facilityCount; i++) {
+      const f = list[i];
+      if (f.state) states.add(f.state);
+      const pop = Math.max(0, Number(f.population) || 0);
+      const occ = Number(f.occupancy) || 0;
+      const prea = Math.max(0, Number(f.prea_incidents) || 0);
+      totalPopulation += pop;
+      weightedOccSum += occ * pop;
+      totalPrea += prea;
+      if (f.risk_tier === "high_stress") {
+        highStressCount += 1;
+      }
+    }
+
+    return {
+      facilityCount,
+      stateCount: states.size,
+      totalPopulation,
+      weightedOccupancy: totalPopulation > 0 ? weightedOccSum / totalPopulation : 0,
+      highStressCount,
+      highStressShare: (highStressCount / facilityCount) * 100,
+      totalPrea,
+      preaRate: totalPopulation > 0 ? (totalPrea / totalPopulation) * 100 : 0,
+    };
+  }
+
+  function computeStateRollups(facilities, baseline) {
+    const list = Array.isArray(facilities) ? facilities : [];
+    const baselineRate = baseline ? baseline.preaRate : 0;
+    const grouped = new Map();
+
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const st = f.state || "UNKNOWN";
+      let bucket = grouped.get(st);
+      if (!bucket) {
+        bucket = {
+          state: st,
+          stateAbbr: f.stateAbbr || getStateAbbr(st),
+          facilities: [],
+        };
+        grouped.set(st, bucket);
+      }
+      bucket.facilities.push(f);
+    }
+
+    const rollups = [];
+    for (const bucket of grouped.values()) {
+      const metrics = computeAggregateMetrics(bucket.facilities);
+      rollups.push({
+        state: bucket.state,
+        stateAbbr: bucket.stateAbbr,
+        facilityCount: metrics.facilityCount,
+        totalPopulation: metrics.totalPopulation,
+        weightedOccupancy: metrics.weightedOccupancy,
+        highStressCount: metrics.highStressCount,
+        highStressShare: metrics.highStressShare,
+        totalPrea: metrics.totalPrea,
+        preaRate: metrics.preaRate,
+        rateDelta: metrics.preaRate - baselineRate,
+      });
+    }
+
+    return rollups;
   }
 
   function escapeHtml(value) {
@@ -709,7 +842,7 @@
       <div class="tooltip-title">${escapeHtml(facility.name)}</div>
       <div class="tooltip-meta">
         ${escapeHtml(facility.state)} &middot; <span class="${tierClass}">${tierLabel}</span> &middot;
-        Pop: ${formatNumber(facility.population)} &middot; PREA: ${formatNumber(facility.prea_incidents)}
+        Pop: ${formatNumber(facility.population)} &middot; PREA: ${formatNumber(facility.prea_incidents)} (${formatFixed2(facility.prea_rate)}/100)
       </div>
     `;
   }
@@ -721,10 +854,7 @@
     const riskLabel = isHigh ? "High Stress / PREA Concern" : "Standard Facility";
     const psychText = facility.psychiatric_unit ? "Yes" : "No";
     const psychClass = facility.psychiatric_unit ? "is-positive" : "";
-    const ratePer100 =
-      facility.population > 0
-        ? ((facility.prea_incidents / facility.population) * 100).toFixed(2)
-        : "0.00";
+    const ratePer100 = formatFixed2(facility.prea_rate);
 
     return `
       <div class="facility-popup">
@@ -1045,6 +1175,7 @@
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
+    if (state.drawerView === "states") params.set("view", "states");
     const base = window.location.href.split("?")[0].split("#")[0];
     const qs = params.toString();
     return qs ? `${base}?${qs}` : base;
@@ -1057,6 +1188,7 @@
     params.set("sort", state.sortKey);
     params.set("dir", state.sortDir);
     params.set("drawer", state.drawerOpen ? "open" : "closed");
+    if (state.drawerView === "states") params.set("view", "states");
     const nextRelative = `${window.location.pathname}?${params.toString()}`;
     try {
       window.history.replaceState(null, "", nextRelative);
@@ -1119,8 +1251,9 @@
 
     if (sorted.length === 0) {
       tbodyEl.innerHTML =
-        '<tr><td colspan="12" class="facility-table-empty">No facilities match the active filters.</td></tr>';
+        '<tr><td colspan="13" class="facility-table-empty">No facilities match the active filters.</td></tr>';
     } else {
+      const baselineRate = state.nationalBaseline ? state.nationalBaseline.preaRate : 1.24;
       const rowsHtml = new Array(sorted.length);
       for (let i = 0; i < sorted.length; i++) {
         const f = sorted[i];
@@ -1128,6 +1261,7 @@
         const isDisabled = !isChecked && atLimit;
         const isActive = f.id === state.activeFacilityId;
         const preaClass = f.prea_incidents >= 12 ? " cell-prea-high" : "";
+        const preaRateClass = f.prea_rate > baselineRate ? " cell-prea-high" : "";
         const psychClass = f.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
         const checkboxTitle = isDisabled
           ? "Maximum 4 facilities can be compared"
@@ -1148,6 +1282,7 @@
           `<td class="num">${formatNumber(f.active_programs)}</td>` +
           `<td class="num">${formatFixed1(f.max_custody)}%</td>` +
           `<td class="num${preaClass}">${formatNumber(f.prea_incidents)}</td>` +
+          `<td class="num${preaRateClass}">${formatFixed2(f.prea_rate)}</td>` +
           `<td class="col-action"><button type="button" class="row-copy-btn" data-id="${escapeHtml(f.id)}" title="Copy direct link to this facility" aria-label="Copy link to ${escapeHtml(formatTitleCase(f.name))}">${LINK_ICON_SVG}</button></td>` +
           "</tr>";
       }
@@ -1231,6 +1366,7 @@
           `<div class="compare-metric"><span class="compare-metric-label">Occ</span><span class="compare-metric-val">${formatFixed1(f.occupancy)}%</span></div>` +
           `<div class="compare-metric"><span class="compare-metric-label">Staff/100</span><span class="compare-metric-val">${formatFixed1(f.staff_ratio)}</span></div>` +
           `<div class="compare-metric"><span class="compare-metric-label">PREA</span><span class="compare-metric-val${preaClass}">${formatNumber(f.prea_incidents)}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">PREA/100</span><span class="compare-metric-val${preaClass}">${formatFixed2(f.prea_rate)}</span></div>` +
           `<div class="compare-metric"><span class="compare-metric-label">Psych</span><span class="compare-metric-val${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</span></div>` +
           `<div class="compare-metric"><span class="compare-metric-label">Programs</span><span class="compare-metric-val">${formatNumber(f.active_programs)}</span></div>` +
           `<div class="compare-metric"><span class="compare-metric-label">Max Cust</span><span class="compare-metric-val">${formatFixed1(f.max_custody)}%</span></div>` +
@@ -1390,6 +1526,247 @@
     }
   }
 
+  function getDeltaToneClass(delta) {
+    if (delta > 0.005) return "delta-higher";
+    if (delta < -0.005) return "delta-lower";
+    return "delta-neutral";
+  }
+
+  function renderKpiBenchmark(metrics, baseline) {
+    const scopeBadgeEl = document.getElementById("kpi-scope-badge");
+    const facValEl = document.getElementById("kpi-facilities-val");
+    const facSubEl = document.getElementById("kpi-facilities-sub");
+    const inmatesValEl = document.getElementById("kpi-inmates-val");
+    const inmatesSubEl = document.getElementById("kpi-inmates-sub");
+    const rateValEl = document.getElementById("kpi-prea-rate-val");
+    const rateDeltaEl = document.getElementById("kpi-prea-rate-delta");
+    const occValEl = document.getElementById("kpi-occ-val");
+    const highStressSubEl = document.getElementById("kpi-high-stress-sub");
+    const drawerSummaryEl = document.getElementById("drawer-kpi-summary");
+    const stateBaselineNoteEl = document.getElementById("state-baseline-note");
+
+    if (!metrics || !baseline) return;
+
+    const isFiltered = metrics.facilityCount !== baseline.facilityCount;
+
+    if (scopeBadgeEl) {
+      scopeBadgeEl.textContent = isFiltered ? "Filtered View" : "National Baseline";
+      scopeBadgeEl.classList.toggle("is-filtered", isFiltered);
+    }
+
+    if (stateBaselineNoteEl) {
+      stateBaselineNoteEl.textContent = `Nat'l baseline: ${formatFixed2(baseline.preaRate)} / 100 inmates (${formatNumber(baseline.totalPopulation)} inmates)`;
+    }
+
+    if (metrics.facilityCount === 0) {
+      if (facValEl) facValEl.textContent = "0";
+      if (facSubEl) facSubEl.textContent = `of ${formatNumber(baseline.facilityCount)} mapped`;
+      if (inmatesValEl) inmatesValEl.textContent = "0";
+      if (inmatesSubEl) inmatesSubEl.textContent = "0.0% of mapped";
+      if (rateValEl) rateValEl.textContent = "—";
+      if (rateDeltaEl) {
+        rateDeltaEl.textContent = `Nat'l ${formatFixed2(baseline.preaRate)} / 100`;
+        rateDeltaEl.className = "kpi-sub tabular-nums delta-neutral";
+      }
+      if (occValEl) occValEl.textContent = "—";
+      if (highStressSubEl) highStressSubEl.textContent = "No matching facilities";
+      if (drawerSummaryEl) {
+        drawerSummaryEl.textContent = `0 inmates \u00b7 Nat'l ${formatFixed2(baseline.preaRate)} PREA/100`;
+      }
+      return;
+    }
+
+    const inmateSharePct =
+      baseline.totalPopulation > 0
+        ? (metrics.totalPopulation / baseline.totalPopulation) * 100
+        : 0;
+    const rateDelta = metrics.preaRate - baseline.preaRate;
+    const deltaClass = isFiltered ? getDeltaToneClass(rateDelta) : "delta-neutral";
+
+    if (facValEl) facValEl.textContent = formatNumber(metrics.facilityCount);
+    if (facSubEl) {
+      const stateWord = metrics.stateCount === 1 ? "state" : "states";
+      facSubEl.textContent = isFiltered
+        ? `of ${formatNumber(baseline.facilityCount)} \u00b7 ${metrics.stateCount} ${stateWord}`
+        : `${metrics.stateCount} ${stateWord} \u00b7 BJS CSFCF`;
+    }
+
+    if (inmatesValEl) inmatesValEl.textContent = formatNumber(metrics.totalPopulation);
+    if (inmatesSubEl) {
+      inmatesSubEl.textContent = isFiltered
+        ? `${formatFixed1(inmateSharePct)}% of ${formatNumber(baseline.totalPopulation)}`
+        : `${formatNumber(metrics.totalPrea)} PREA incidents`;
+    }
+
+    if (rateValEl) rateValEl.textContent = formatFixed2(metrics.preaRate);
+    if (rateDeltaEl) {
+      rateDeltaEl.textContent = isFiltered
+        ? `${formatSignedFixed2(rateDelta)} vs nat'l (${formatFixed2(baseline.preaRate)})`
+        : `Nat'l baseline (${formatFixed2(baseline.preaRate)})`;
+      rateDeltaEl.className = `kpi-sub tabular-nums ${deltaClass}`;
+    }
+
+    if (occValEl) occValEl.textContent = `${formatFixed1(metrics.weightedOccupancy)}%`;
+    if (highStressSubEl) {
+      highStressSubEl.textContent = `${formatFixed1(metrics.highStressShare)}% high stress`;
+    }
+
+    if (drawerSummaryEl) {
+      if (isFiltered) {
+        drawerSummaryEl.innerHTML =
+          `${formatNumber(metrics.totalPopulation)} inmates &middot; ` +
+          `${formatFixed2(metrics.preaRate)} PREA/100 ` +
+          `<span class="drawer-delta ${deltaClass}">(${formatSignedFixed2(rateDelta)} vs nat'l)</span>`;
+      } else {
+        drawerSummaryEl.textContent = `${formatNumber(metrics.totalPopulation)} inmates \u00b7 ${formatFixed2(metrics.preaRate)} PREA/100 (nat'l)`;
+      }
+    }
+  }
+
+  function getSortedStateRollups(sourceList) {
+    const list = sourceList || state.stateRollups;
+    const key = state.stateSortKey;
+    const mult = state.stateSortDir === "asc" ? 1 : -1;
+
+    return list.slice().sort((a, b) => {
+      let cmp = 0;
+      if (NUMERIC_STATE_SORT_KEYS.has(key)) {
+        cmp = Number(a[key]) - Number(b[key]);
+      } else {
+        cmp = String(a[key]).localeCompare(String(b[key]));
+      }
+      if (cmp !== 0) return cmp * mult;
+      if (a.totalPopulation !== b.totalPopulation) return b.totalPopulation - a.totalPopulation;
+      return a.state.localeCompare(b.state);
+    });
+  }
+
+  function updateStateSortHeaders() {
+    const headerCells = document.querySelectorAll("#state-table thead th.sortable");
+    headerCells.forEach((th) => {
+      const key = th.getAttribute("data-state-sort");
+      const arrow = th.querySelector(".sort-arrow");
+      if (!arrow) return;
+      if (key === state.stateSortKey) {
+        th.classList.add("sort-active");
+        th.setAttribute("aria-sort", state.stateSortDir === "asc" ? "ascending" : "descending");
+        arrow.textContent = state.stateSortDir === "asc" ? "\u25b2" : "\u25bc";
+      } else {
+        th.classList.remove("sort-active");
+        th.removeAttribute("aria-sort");
+        arrow.textContent = "\u2195";
+      }
+    });
+  }
+
+  function renderStateTable() {
+    const tbodyEl = document.getElementById("state-tbody");
+    const exportStateCountEl = document.getElementById("export-state-count");
+    const exportStateBtn = document.getElementById("export-state-summary-csv-btn");
+    const sorted = getSortedStateRollups(state.stateRollups);
+
+    if (exportStateCountEl) {
+      exportStateCountEl.textContent = `${formatNumber(sorted.length)} ${sorted.length === 1 ? "state" : "states"}`;
+    }
+    if (exportStateBtn) {
+      exportStateBtn.disabled = sorted.length === 0;
+    }
+
+    if (!tbodyEl) return;
+
+    if (sorted.length === 0) {
+      tbodyEl.innerHTML =
+        '<tr><td colspan="9" class="facility-table-empty">No states match the active filters.</td></tr>';
+    } else {
+      const rowsHtml = new Array(sorted.length);
+      for (let i = 0; i < sorted.length; i++) {
+        const s = sorted[i];
+        const deltaClass = getDeltaToneClass(s.rateDelta);
+        const rateClass = s.rateDelta > 0.005 ? " cell-prea-high" : "";
+        const isSelectedState = state.filters.state === s.state;
+        const displayName = formatTitleCase(s.state);
+
+        rowsHtml[i] =
+          `<tr data-state="${escapeHtml(s.state)}" tabindex="0"${isSelectedState ? ' class="active-row"' : ""} title="Filter facilities to ${escapeHtml(displayName)}">` +
+          `<td class="cell-facility">${escapeHtml(displayName)} <span class="state-abbr-pill">${escapeHtml(s.stateAbbr)}</span></td>` +
+          `<td class="num">${formatNumber(s.facilityCount)}</td>` +
+          `<td class="num">${formatNumber(s.totalPopulation)}</td>` +
+          `<td class="num">${formatFixed1(s.weightedOccupancy)}%</td>` +
+          `<td class="num">${formatFixed1(s.highStressShare)}%</td>` +
+          `<td class="num">${formatNumber(s.totalPrea)}</td>` +
+          `<td class="num${rateClass}">${formatFixed2(s.preaRate)}</td>` +
+          `<td class="num ${deltaClass}">${formatSignedFixed2(s.rateDelta)}</td>` +
+          `<td class="col-action"><button type="button" class="state-drill-btn" data-state-drill="${escapeHtml(s.state)}" aria-label="Filter to ${escapeHtml(displayName)}">View</button></td>` +
+          "</tr>";
+      }
+      tbodyEl.innerHTML = rowsHtml.join("");
+    }
+
+    updateStateSortHeaders();
+  }
+
+  function setDrawerView(view, syncUrl) {
+    const nextView = view === "states" ? "states" : "facilities";
+    state.drawerView = nextView;
+
+    const facBtn = document.getElementById("view-facilities-btn");
+    const stBtn = document.getElementById("view-states-btn");
+    const facWrap = document.getElementById("facility-table-wrap");
+    const stWrap = document.getElementById("state-table-wrap");
+    const compareTray = document.getElementById("compare-tray");
+
+    if (facBtn) {
+      const isFac = nextView === "facilities";
+      facBtn.classList.toggle("is-active", isFac);
+      facBtn.setAttribute("aria-selected", String(isFac));
+    }
+    if (stBtn) {
+      const isSt = nextView === "states";
+      stBtn.classList.toggle("is-active", isSt);
+      stBtn.setAttribute("aria-selected", String(isSt));
+    }
+    if (facWrap) {
+      const hideFac = nextView !== "facilities";
+      facWrap.classList.toggle("is-hidden", hideFac);
+      facWrap.hidden = hideFac;
+    }
+    if (stWrap) {
+      const hideSt = nextView !== "states";
+      stWrap.classList.toggle("is-hidden", hideSt);
+      stWrap.hidden = hideSt;
+    }
+    if (compareTray) {
+      compareTray.classList.toggle(
+        "visible",
+        nextView === "facilities" && state.compareIds.length > 0
+      );
+    }
+
+    if (nextView === "states") {
+      renderStateTable();
+    } else {
+      renderTable();
+    }
+
+    if (syncUrl !== false) {
+      syncUrlState();
+    }
+  }
+
+  function drillDownState(stateName) {
+    if (!stateName) return;
+    const stateSelect = document.getElementById("filter-state");
+    state.filters.state = stateName;
+    if (stateSelect) {
+      stateSelect.value = stateName;
+    }
+    setDrawerView("facilities", true);
+    applyFilters();
+    announce(
+      `Filtered to ${formatTitleCase(stateName)} (${formatNumber(state.filtered.length)} facilities)`
+    );
+  }
+
   function closeExportMenu() {
     const exportCsvMenu = document.getElementById("export-csv-menu");
     const drawerExportBtn = document.getElementById("drawer-export-csv-btn");
@@ -1441,9 +1818,14 @@
     }
 
     state.filtered = filtered;
+    state.filteredMetrics = computeAggregateMetrics(filtered);
+    state.stateRollups = computeStateRollups(filtered, state.nationalBaseline);
+
     renderMarkers(filtered);
     renderFacilityDirectory(filtered);
     renderTable();
+    renderStateTable();
+    renderKpiBenchmark(state.filteredMetrics, state.nationalBaseline);
 
     const badge = document.getElementById("visible-count-badge");
     if (badge) {
@@ -1645,6 +2027,7 @@
       "Work & Rehab Programs Active",
       "Max Custody (%)",
       "PREA Incidents",
+      "PREA per 100 Inmates",
       "Latitude",
       "Longitude",
       "Risk Layer",
@@ -1666,6 +2049,7 @@
           f.active_programs,
           formatFixed1(f.max_custody),
           f.prea_incidents,
+          formatFixed2(f.prea_rate),
           f.latitude,
           f.longitude,
           f.risk_tier === "high_stress" ? "High Stress / PREA Concern" : "Standard Facility",
@@ -1679,9 +2063,49 @@
     return "\uFEFF" + lines.join("\r\n") + "\r\n";
   }
 
-  function downloadCsv(rows, filename) {
-    if (!rows.length) return;
-    const csvContent = generateCsv(rows);
+  function generateStateSummaryCsv(stateRows) {
+    const headers = [
+      "State",
+      "State Abbr",
+      "Mapped Facilities",
+      "Total Inmates",
+      "Weighted Occupancy (%)",
+      "High Stress Facilities",
+      "High Stress Share (%)",
+      "Total PREA Incidents",
+      "PREA per 100 Inmates",
+      "Delta vs National Baseline",
+      "Scope Note",
+    ];
+
+    const scopeNote =
+      "Mapped BJS CSFCF facilities aggregate only; not total state resident incarceration rate";
+    const lines = [headers.map(csvEscape).join(",")];
+
+    for (const s of stateRows) {
+      lines.push(
+        [
+          formatTitleCase(s.state),
+          s.stateAbbr,
+          s.facilityCount,
+          s.totalPopulation,
+          formatFixed1(s.weightedOccupancy),
+          s.highStressCount,
+          formatFixed1(s.highStressShare),
+          s.totalPrea,
+          formatFixed2(s.preaRate),
+          formatSignedFixed2(s.rateDelta),
+          scopeNote,
+        ]
+          .map(csvEscape)
+          .join(",")
+      );
+    }
+
+    return "\uFEFF" + lines.join("\r\n") + "\r\n";
+  }
+
+  function triggerCsvDownload(csvContent, filename) {
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
 
@@ -1695,10 +2119,24 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function downloadCsv(rows, filename) {
+    if (!rows.length) return;
+    triggerCsvDownload(generateCsv(rows), filename);
+  }
+
   function exportFilteredCsv() {
     const sorted = getSortedFacilities(state.filtered);
     if (!sorted.length) return;
     downloadCsv(sorted, `us-incarceration-facilities-${sorted.length}.csv`);
+  }
+
+  function exportStateSummaryCsv() {
+    const sorted = getSortedStateRollups(state.stateRollups);
+    if (!sorted.length) return;
+    triggerCsvDownload(
+      generateStateSummaryCsv(sorted),
+      `us-incarceration-state-summary-${sorted.length}.csv`
+    );
   }
 
   function setDrawerCollapsed(collapsed) {
@@ -2046,7 +2484,11 @@
     const exportCsvMenu = document.getElementById("export-csv-menu");
     const exportAllCsvBtn = document.getElementById("export-all-csv-btn");
     const exportComparedCsvBtn = document.getElementById("export-compared-csv-btn");
+    const exportStateSummaryCsvBtn = document.getElementById("export-state-summary-csv-btn");
+    const viewFacilitiesBtn = document.getElementById("view-facilities-btn");
+    const viewStatesBtn = document.getElementById("view-states-btn");
     const tbodyEl = document.getElementById("facility-tbody");
+    const stateTbodyEl = document.getElementById("state-tbody");
     const compareCardsGridEl = document.getElementById("compare-cards-grid");
 
     if (facilityDrawerToggleBtn) {
@@ -2055,20 +2497,97 @@
       });
     }
 
+    if (viewFacilitiesBtn) {
+      viewFacilitiesBtn.addEventListener("click", () => {
+        if (!state.drawerOpen) setFacilityDrawerOpen(true, false);
+        setDrawerView("facilities", true);
+        announce(`Showing facilities table (${formatNumber(state.filtered.length)} facilities)`);
+      });
+    }
+
+    if (viewStatesBtn) {
+      viewStatesBtn.addEventListener("click", () => {
+        if (!state.drawerOpen) setFacilityDrawerOpen(true, false);
+        setDrawerView("states", true);
+        announce(`Showing state rollup table (${formatNumber(state.stateRollups.length)} states)`);
+      });
+    }
+
+    function handleFacilitySort(th) {
+      const key = th.getAttribute("data-sort");
+      if (!VALID_SORT_KEYS.has(key)) return;
+      if (state.sortKey === key) {
+        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.sortKey = key;
+        state.sortDir = NUMERIC_SORT_KEYS.has(key) ? "desc" : "asc";
+      }
+      renderTable();
+      syncUrlState();
+      announce(
+        `Sorted facilities by ${th.textContent.replace(/[▲▼↕]/g, "").trim()} ${state.sortDir === "asc" ? "ascending" : "descending"}`
+      );
+    }
+
     document.querySelectorAll("#facility-table thead th.sortable").forEach((th) => {
-      th.addEventListener("click", () => {
-        const key = th.getAttribute("data-sort");
-        if (!VALID_SORT_KEYS.has(key)) return;
-        if (state.sortKey === key) {
-          state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
-        } else {
-          state.sortKey = key;
-          state.sortDir = NUMERIC_SORT_KEYS.has(key) ? "desc" : "asc";
+      th.addEventListener("click", () => handleFacilitySort(th));
+      th.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleFacilitySort(th);
         }
-        renderTable();
-        syncUrlState();
       });
     });
+
+    function handleStateSort(th) {
+      const key = th.getAttribute("data-state-sort");
+      if (!VALID_STATE_SORT_KEYS.has(key)) return;
+      if (state.stateSortKey === key) {
+        state.stateSortDir = state.stateSortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.stateSortKey = key;
+        state.stateSortDir = NUMERIC_STATE_SORT_KEYS.has(key) ? "desc" : "asc";
+      }
+      renderStateTable();
+      announce(
+        `Sorted states by ${th.textContent.replace(/[▲▼↕]/g, "").trim()} ${state.stateSortDir === "asc" ? "ascending" : "descending"}`
+      );
+    }
+
+    document.querySelectorAll("#state-table thead th.sortable").forEach((th) => {
+      th.addEventListener("click", () => handleStateSort(th));
+      th.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleStateSort(th);
+        }
+      });
+    });
+
+    if (stateTbodyEl) {
+      stateTbodyEl.addEventListener("click", (e) => {
+        const drillBtn = e.target.closest("[data-state-drill]");
+        if (drillBtn) {
+          e.stopPropagation();
+          drillDownState(drillBtn.getAttribute("data-state-drill"));
+          return;
+        }
+        const row = e.target.closest("tr[data-state]");
+        if (row) {
+          drillDownState(row.getAttribute("data-state"));
+        }
+      });
+
+      stateTbodyEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          const row = e.target.closest("tr[data-state]");
+          if (row && !e.target.closest("button")) {
+            e.preventDefault();
+            drillDownState(row.getAttribute("data-state"));
+          }
+        }
+      });
+    }
 
     if (tbodyEl) {
       tbodyEl.addEventListener("click", (e) => {
@@ -2181,6 +2700,14 @@
       });
     }
 
+    if (exportStateSummaryCsvBtn) {
+      exportStateSummaryCsvBtn.addEventListener("click", () => {
+        if (state.stateRollups.length === 0) return;
+        closeExportMenu();
+        exportStateSummaryCsv();
+      });
+    }
+
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".export-menu-wrap")) {
         closeExportMenu();
@@ -2240,9 +2767,12 @@
       state.drawerOpen = false;
     }
 
+    const viewParam = params.get("view");
+    const restoredView = viewParam === "states" ? "states" : "facilities";
+
     setFacilityDrawerOpen(state.drawerOpen, false);
     renderCompareTray();
-    renderTable();
+    setDrawerView(restoredView, false);
 
     const facilityParam = params.get("facility");
     if (facilityParam && state.facilityById.has(facilityParam)) {
@@ -2281,6 +2811,7 @@
       ]);
 
       state.facilities = enrichFacilities(facilities);
+      state.nationalBaseline = computeAggregateMetrics(state.facilities);
       state.manifest = manifest;
 
       renderManifest(manifest);
@@ -2295,8 +2826,12 @@
         getState: () =>
           Object.assign({}, state, {
             compareIds: state.compareIds.slice(),
+            stateRollups: state.stateRollups.slice(),
           }),
         generateCsv,
+        generateStateSummaryCsv,
+        computeAggregateMetrics,
+        computeStateRollups,
       };
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
