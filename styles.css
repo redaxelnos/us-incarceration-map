@@ -139,6 +139,24 @@ body {
   stroke-opacity: 1 !important;
 }
 
+/* Inset Two-Color Focus Ring for Map Container (WCAG 2.2 SC 2.4.7) */
+#map-container:focus-visible {
+  outline: 3px solid #ffd32a !important;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px #0b1218 !important;
+}
+
+#map-container:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 800;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px #ffd32a,
+    inset 0 0 0 6px #0b1218;
+}
+
 /* App Shell */
 #app-shell {
   display: flex;
@@ -2101,6 +2119,7 @@ body {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  scroll-padding-top: var(--table-header-height, 44px);
   scrollbar-width: thin;
   scrollbar-color: #2d3449 transparent;
 }
@@ -2109,7 +2128,7 @@ body {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
 }
 
 .facility-table thead {
@@ -2213,7 +2232,8 @@ body {
 }
 
 .facility-table tbody tr {
-  height: 34px;
+  min-height: 34px;
+  height: auto;
   border-bottom: 1px solid rgba(66, 71, 84, 0.55);
   cursor: pointer;
   transition: background-color 0.12s ease;
@@ -2262,13 +2282,19 @@ body {
 
 .facility-table td,
 .facility-table tbody th.cell-facility {
-  padding: 0 6px;
-  height: 34px;
+  padding: 5px 6px;
+  min-height: 34px;
+  height: auto;
   color: var(--on-surface);
   vertical-align: middle;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+}
+
+.facility-table td.num {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .facility-table tbody th.cell-facility {
@@ -2276,16 +2302,17 @@ body {
   color: #ffffff;
   min-width: 160px;
   max-width: 260px;
-  line-height: 1.25;
+  line-height: 1.3;
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .facility-name-btn {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   min-height: var(--target-min);
   width: 100%;
@@ -2297,10 +2324,10 @@ body {
   font-family: var(--font-sans);
   font-size: inherit;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .facility-name-btn:hover {
@@ -2310,9 +2337,10 @@ body {
 
 .cell-facility-name {
   vertical-align: middle;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -2558,11 +2586,12 @@ body {
   }
 
   .filter-bar {
-    top: 10px;
-    left: 10px;
-    right: 56px;
+    top: 8px;
+    left: 8px;
+    right: 52px;
+    z-index: 950;
     width: auto;
-    max-width: calc(100% - 66px);
+    max-width: calc(100% - 60px);
     padding: 6px;
     gap: 6px;
   }
@@ -2570,6 +2599,7 @@ body {
   .filter-primary-row {
     width: 100%;
     flex-wrap: wrap;
+    gap: 6px;
   }
 
   .search-field {
@@ -2585,6 +2615,15 @@ body {
   .filter-controls-group {
     width: 100%;
     padding-top: 6px;
+  }
+
+  #filter-controls-group.is-open,
+  .filter-bar:not(.is-collapsed) .filter-controls-group {
+    max-height: calc(100vh - 88px);
+    max-height: min(60dvh, calc(100dvh - 88px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .filter-select {
