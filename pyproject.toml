@@ -1,3 +1,16 @@
+[project]
+name = "us-incarceration-map"
+version = "1.0.0"
+description = "Interactive spatial and statistical analytics map of U.S. correctional facilities with Python verification and Playwright browser tests"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "playwright==1.65.2",
+    "ruff==0.17.6",
+]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100
