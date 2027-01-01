@@ -1,12 +1,13 @@
 {
-  "dataset_version": "1.0.0",
-  "generated_from": "Folium HTML export (commit 97a219678272091acb86b96ac5d848248c3f7136)",
-  "last_verified": "2026-12-31",
-  "dataset_sha256": "381ab50d11673ead0455a1efc9c52df70c2cadc97ef4e872478d466c6baea253",
+  "dataset_version": "2.0.0",
+  "generated_from": "scripts/rebuild_facilities.py (composite key remediation of legacy Folium export commit 97a219678272091acb86b96ac5d848248c3f7136)",
+  "last_verified": "2027-01-01",
+  "dataset_sha256": "d8a11f136778166c304f278cb216a03374013149d3c9a7fc5b044da5dfea16ec",
   "total_facilities": 498,
   "tier_counts": {
-    "high_stress": 272,
-    "standard": 226
+    "high_stress": 168,
+    "standard": 191,
+    "unmatched": 139
   },
   "jurisdiction_counts": {
     "STATE": 477,
@@ -15,11 +16,12 @@
   },
   "metric_collision_summary": {
     "verified_facilities": 359,
-    "flagged_facilities": 139,
-    "unique_metric_tuples": 408,
-    "collision_groups": 49,
-    "cross_state_collision_groups": 42,
-    "cross_state_flagged_facilities": 125
+    "unmatched_facilities": 139,
+    "flagged_facilities": 0,
+    "unique_metric_tuples": 359,
+    "collision_groups": 0,
+    "cross_state_collision_groups": 0,
+    "cross_state_flagged_facilities": 0
   },
   "regression_sample_size": 437,
   "sources": [
@@ -75,9 +77,9 @@
     }
   ],
   "methodology_notes": {
-    "regression_vs_mapped_counts": "The map renders all 498 geocoded facilities extracted from the original Folium export (272 High Stress, 226 Standard). The published multivariate regression coefficients were estimated offline on an inner-joined subset of n = 437 facilities with complete covariates and are displayed as static published results rather than live client-side calculations.",
+    "regression_vs_mapped_counts": "The map renders all 498 geocoded facilities (168 High Stress, 191 Standard, 139 Metrics Unavailable). The published multivariate regression coefficients were estimated offline on an inner-joined subset of n = 437 facilities with complete covariates and are displayed as static published results rather than live client-side calculations.",
     "prea_scaling": "All 498 PREA incident counts preserved from the source export occur in exact multiples of 12 (12: 393, 24: 96, 36: 9), consistent with annualized or 12-month scaled reporting. Values are preserved verbatim without alteration.",
     "vintage_transparency": "Facility covariates correspond to the 2019 BJS Census of State and Federal Adult Correctional Facilities (CSFCF, published 2021) joined with 2019-2020 BJS Survey of Sexual Victimization (SSV) / PREA facility records preserved from the original Folium export (commit 97a219678272091acb86b96ac5d848248c3f7136). Upstream BJS catalog URLs and the facilities dataset SHA-256 checksum are audited weekly via automated provenance checks.",
-    "duplicate_metrics": "Data quality checks identified 49 colliding metric groups affecting 139 of the 498 mapped facilities (27.9%) that share identical 8-metric profiles (population, occupancy, staffing ratio, psychiatric unit, active programs, max custody share, PREA incidents, and risk tier), including 42 cross-state groups affecting 125 facilities (25.1%). These shared values likely originate from name-based record collisions in the source export. The 359 facilities with unique metric profiles are marked Verified, while the 139 colliding records are flagged as Unverified Duplicate Metrics and preserved verbatim for transparency."
+    "duplicate_metrics": "Cross-state and cross-jurisdiction duplicate 8-metric profiles from the legacy name-only Folium join (49 collision groups covering 139 facilities, including 42 cross-state groups) have been eliminated via scripts/rebuild_facilities.py. 359 facilities retain verified unique metrics, while 139 facilities without a verified composite (name, state, jurisdiction) upstream BJS CSFCF & PREA match are marked 'unmatched' with null metric fields instead of exposing cloned values. Re-running scripts/rebuild_facilities.py with upstream --csfcf and --prea tables deterministically populates matched records and upstream facility IDs."
   }
 }

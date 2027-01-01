@@ -254,7 +254,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
                 }"""
             )
             self.assertEqual(console_errors, [])
-            self.assertEqual(result["filteredCount"], 359)
+            self.assertEqual(result["filteredCount"], 498)
             self.assertEqual(
                 result["filters"],
                 {
@@ -266,7 +266,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
                     "minOccupancy": 0,
                     "programs": "all",
                     "minPrea": 0,
-                    "verification": "verified",
+                    "verification": "all",
                 },
             )
             self.assertLess(abs(result["center"]["lat"] - DEFAULT_LAT), 0.05)

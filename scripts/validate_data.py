@@ -28,12 +28,18 @@ YEAR_PATTERN = re.compile(r"\b(?:19|20)\d{2}\b")
 ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
-REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
+REQUIRED_BASE_FIELDS: dict[str, tuple[type, ...]] = {
     "name": (str,),
     "jurisdiction": (str,),
     "state": (str,),
     "latitude": (int, float),
     "longitude": (int, float),
+    "metrics_status": (str,),
+    "match_confidence": (str,),
+}
+
+REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
+    **REQUIRED_BASE_FIELDS,
     "population": (int,),
     "occupancy": (int, float),
     "staff_ratio": (int, float),
@@ -42,7 +48,6 @@ REQUIRED_FACILITY_FIELDS: dict[str, tuple[type, ...]] = {
     "max_custody": (int, float),
     "prea_incidents": (int,),
     "risk_tier": (str,),
-    "metrics_status": (str,),
 }
 
 METRIC_TUPLE_FIELDS: tuple[str, ...] = (
@@ -58,7 +63,16 @@ METRIC_TUPLE_FIELDS: tuple[str, ...] = (
 
 VALID_JURISDICTIONS = {"STATE", "FEDERAL", "COUNTY"}
 VALID_RISK_TIERS = {"high_stress", "standard"}
-VALID_METRICS_STATUSES = {"verified", "unverified_duplicate_join"}
+VALID_MANIFEST_TIERS = {"high_stress", "standard", "unmatched"}
+VALID_METRICS_STATUSES = {"verified", "unmatched", "unverified_duplicate_join"}
+VALID_MATCH_CONFIDENCES = {
+    "exact_composite",
+    "disambiguated_county",
+    "disambiguated_city",
+    "disambiguated_geo",
+    "legacy_unique",
+    "unmatched",
+}
 
 # Bounding box covering all 50 US states (including Hawaii and Alaska) and DC/territories
 US_LAT_MIN, US_LAT_MAX = 18.0, 72.0
@@ -199,13 +213,20 @@ def validate(
     metric_groups: dict[tuple[object, ...], list[tuple[int, dict[str, object]]]] = (
         collections.defaultdict(list)
     )
+    unmatched_facilities = 0
 
     for idx, record in enumerate(facilities):
         if not isinstance(record, dict):
             errors.append(f"Record {idx} is not a JSON object.")
             continue
 
-        for field, expected_types in REQUIRED_FACILITY_FIELDS.items():
+        metrics_status = record.get("metrics_status")
+        if metrics_status not in VALID_METRICS_STATUSES:
+            errors.append(f"Record {idx} invalid metrics_status: {metrics_status!r}")
+
+        is_unmatched = metrics_status == "unmatched"
+
+        for field, expected_types in REQUIRED_BASE_FIELDS.items():
             if field not in record:
                 errors.append(f"Record {idx} missing field '{field}'.")
                 continue
@@ -218,6 +239,30 @@ def validate(
                 errors.append(f"Record {idx} field '{field}' must be non-empty.")
             elif isinstance(val, float) and not math.isfinite(val):
                 errors.append(f"Record {idx} field '{field}' must be finite.")
+
+        for id_field in ("upstream_csfcf_id", "upstream_prea_id"):
+            if id_field not in record:
+                errors.append(f"Record {idx} missing field '{id_field}'.")
+            else:
+                id_val = record[id_field]
+                if id_val is not None and (not isinstance(id_val, str) or not id_val.strip()):
+                    errors.append(
+                        f"Record {idx} ({record.get('name')}): {id_field} must be a non-empty string or null."
+                    )
+
+        match_confidence = record.get("match_confidence")
+        if match_confidence not in VALID_MATCH_CONFIDENCES:
+            errors.append(f"Record {idx} invalid match_confidence: {match_confidence!r}")
+        elif is_unmatched and match_confidence != "unmatched":
+            errors.append(
+                f"Record {idx} ({record.get('name')}): unmatched record must have "
+                f"match_confidence='unmatched', got {match_confidence!r}."
+            )
+        elif not is_unmatched and match_confidence == "unmatched":
+            errors.append(
+                f"Record {idx} ({record.get('name')}): matched record cannot have "
+                "match_confidence='unmatched'."
+            )
 
         lat = record.get("latitude")
         lng = record.get("longitude")
@@ -234,6 +279,53 @@ def validate(
         ):
             errors.append(f"Record {idx} ({record.get('name')}): longitude {lng} out of US bounds.")
 
+        jurisdiction = record.get("jurisdiction")
+        if jurisdiction not in VALID_JURISDICTIONS:
+            errors.append(f"Record {idx} invalid jurisdiction: {jurisdiction!r}")
+        else:
+            jurisdiction_counts[jurisdiction] += 1
+
+        collision_group_id = record.get("collision_group_id")
+        if collision_group_id is not None and (
+            not isinstance(collision_group_id, str) or not collision_group_id.strip()
+        ):
+            errors.append(
+                f"Record {idx} ({record.get('name')}): collision_group_id must be a non-empty string or null."
+            )
+
+        if is_unmatched:
+            unmatched_facilities += 1
+            tier_counts["unmatched"] += 1
+            if collision_group_id is not None:
+                errors.append(
+                    f"Record {idx} ({record.get('name')}): unmatched record must have "
+                    f"collision_group_id=null, got {collision_group_id!r}."
+                )
+            for field in METRIC_TUPLE_FIELDS:
+                if field not in record:
+                    errors.append(f"Record {idx} missing field '{field}'.")
+                elif record[field] is not None:
+                    errors.append(
+                        f"Record {idx} ({record.get('name')}): unmatched record must have "
+                        f"'{field}' set to null, got {record[field]!r}."
+                    )
+            continue
+
+        for field in METRIC_TUPLE_FIELDS:
+            expected_types = REQUIRED_FACILITY_FIELDS[field]
+            if field not in record:
+                errors.append(f"Record {idx} missing field '{field}'.")
+                continue
+            val = record[field]
+            if not _is_valid_type(val, expected_types):
+                errors.append(
+                    f"Record {idx} field '{field}' expected {expected_types}, got {type(val).__name__}."
+                )
+            elif isinstance(val, str) and not val.strip():
+                errors.append(f"Record {idx} field '{field}' must be non-empty.")
+            elif isinstance(val, float) and not math.isfinite(val):
+                errors.append(f"Record {idx} field '{field}' must be finite.")
+
         if isinstance(record.get("population"), int) and record["population"] <= 0:
             errors.append(f"Record {idx} ({record.get('name')}): population must be > 0.")
         if isinstance(record.get("occupancy"), (int, float)) and record["occupancy"] < 0:
@@ -249,29 +341,11 @@ def validate(
         if isinstance(record.get("prea_incidents"), int) and record["prea_incidents"] < 0:
             errors.append(f"Record {idx} ({record.get('name')}): prea_incidents must be >= 0.")
 
-        jurisdiction = record.get("jurisdiction")
-        if jurisdiction not in VALID_JURISDICTIONS:
-            errors.append(f"Record {idx} invalid jurisdiction: {jurisdiction!r}")
-        else:
-            jurisdiction_counts[jurisdiction] += 1
-
         risk_tier = record.get("risk_tier")
         if risk_tier not in VALID_RISK_TIERS:
             errors.append(f"Record {idx} invalid risk_tier: {risk_tier!r}")
         else:
             tier_counts[risk_tier] += 1
-
-        metrics_status = record.get("metrics_status")
-        if metrics_status not in VALID_METRICS_STATUSES:
-            errors.append(f"Record {idx} invalid metrics_status: {metrics_status!r}")
-
-        collision_group_id = record.get("collision_group_id")
-        if collision_group_id is not None and (
-            not isinstance(collision_group_id, str) or not collision_group_id.strip()
-        ):
-            errors.append(
-                f"Record {idx} ({record.get('name')}): collision_group_id must be a non-empty string or null."
-            )
 
         if all(
             field in record and _is_valid_type(record[field], REQUIRED_FACILITY_FIELDS[field])
@@ -310,6 +384,11 @@ def validate(
         if len(states) > 1:
             cross_state_collision_groups += 1
             cross_state_flagged_facilities += len(members)
+            names = ", ".join(f"{rec.get('name')} ({rec.get('state')})" for _, rec in members)
+            errors.append(
+                f"Cross-state duplicate 8-metric collision is forbidden in CI: [{names}] "
+                f"share identical metrics across {len(states)} states."
+            )
 
         group_ids: set[str] = set()
         for idx, rec in members:
@@ -355,7 +434,7 @@ def validate(
     errors.extend(
         f"Tier count mismatch for '{tier}': facilities.json has {tier_counts[tier]}, "
         f"manifest declares {manifest_tiers.get(tier)}."
-        for tier in VALID_RISK_TIERS
+        for tier in VALID_MANIFEST_TIERS
         if tier_counts[tier] != manifest_tiers.get(tier)
     )
 
@@ -369,6 +448,7 @@ def validate(
 
     computed_collision_summary = {
         "verified_facilities": verified_facilities,
+        "unmatched_facilities": unmatched_facilities,
         "flagged_facilities": flagged_facilities,
         "unique_metric_tuples": len(metric_groups),
         "collision_groups": collision_groups,
@@ -385,6 +465,14 @@ def validate(
             for key, expected_val in computed_collision_summary.items()
             if manifest_collision_summary.get(key) != expected_val
         )
+        if manifest_collision_summary.get("cross_state_collision_groups", 0) != 0:
+            errors.append(
+                "Manifest 'metric_collision_summary.cross_state_collision_groups' must be 0."
+            )
+        if manifest_collision_summary.get("cross_state_flagged_facilities", 0) != 0:
+            errors.append(
+                "Manifest 'metric_collision_summary.cross_state_flagged_facilities' must be 0."
+            )
 
     return errors
 
@@ -402,10 +490,11 @@ def main() -> int:
     print(
         f"Data validation PASSED: {manifest['total_facilities']} facilities "
         f"({manifest['tier_counts']['high_stress']} high_stress, "
-        f"{manifest['tier_counts']['standard']} standard; "
+        f"{manifest['tier_counts']['standard']} standard, "
+        f"{manifest['tier_counts']['unmatched']} unmatched; "
         f"{summary['verified_facilities']} verified, "
-        f"{summary['flagged_facilities']} flagged across "
-        f"{summary['collision_groups']} collision groups)."
+        f"{summary['unmatched_facilities']} unmatched, "
+        f"{summary['cross_state_collision_groups']} cross-state collisions)."
     )
     return 0
 
