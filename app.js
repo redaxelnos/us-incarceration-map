@@ -124,6 +124,9 @@
     tooltipCloseTimer: null,
     autocompleteAnnounceTimer: null,
     exportMenuController: null,
+    tableVirtualController: null,
+    overlayFocusManager: null,
+    layerControlEnhancer: null,
     sortKey: "prea_incidents",
     sortDir: "desc",
     stateSortKey: "preaRate",
@@ -162,6 +165,803 @@
     window.setTimeout(() => {
       region.textContent = message;
     }, 20);
+  }
+
+  const FOCUSABLE_SELECTOR =
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+    'select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+  function isElementVisible(el) {
+    if (!el || !document.contains(el)) return false;
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    return el.getClientRects().length > 0;
+  }
+
+  function getFocusableElements(root) {
+    if (!root) return [];
+    return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isElementVisible);
+  }
+
+  function getRowControlSelector(el) {
+    if (!el || !el.classList) return null;
+    if (el.classList.contains("facility-name-btn")) return ".facility-name-btn";
+    if (el.classList.contains("compare-checkbox")) return ".compare-checkbox";
+    if (el.classList.contains("row-copy-btn")) return ".row-copy-btn";
+    return "button, input, a[href]";
+  }
+
+  /**
+   * Shared accessible virtualized window controller (WCAG 2.2 SC 2.1.1, 2.4.3, 1.4.4).
+   * Reconciles row DOM nodes by data-id, preserves activeElement across window shifts,
+   * tracks logical { facilityId, controlSelector } focus targets, and measures dynamic
+   * row heights with ResizeObserver + prefix-sum offsets.
+   */
+  class VirtualWindowController {
+    constructor(options) {
+      this.containerEl = options.containerEl;
+      this.scrollEl = options.scrollEl;
+      this.getItems = options.getItems;
+      this.getKey = options.getKey || ((item) => String(item.id));
+      this.createRow = options.createRow;
+      this.updateRow = options.updateRow;
+      this.createEmptyRow = options.createEmptyRow;
+      this.createSpacer = options.createSpacer;
+      this.updateSpacer = options.updateSpacer;
+      this.defaultRowHeight = options.defaultRowHeight || TABLE_ROW_HEIGHT;
+      this.overscan = options.overscan != null ? options.overscan : TABLE_OVERSCAN;
+      this.defaultViewportHeight = options.defaultViewportHeight || TABLE_DEFAULT_VIEWPORT_HEIGHT;
+      this.onWindowChange = options.onWindowChange || null;
+      this.getHeaderHeight = options.getHeaderHeight || (() => 0);
+      this.getRenderContext = options.getRenderContext || (() => null);
+
+      this.rowNodes = new Map();
+      this.heightCache = new Map();
+      this.offsets = [0];
+      this.totalHeight = 0;
+      this.windowStart = -1;
+      this.windowEnd = -1;
+      this.topSpacerEl = null;
+      this.bottomSpacerEl = null;
+      this.emptyEl = null;
+      this.lastFocusedLogical = null;
+      this.measureRaf = 0;
+      this.resizeObserver = null;
+
+      this._initResizeObserver();
+      this._bindFocusTracking();
+    }
+
+    _initResizeObserver() {
+      if (typeof window.ResizeObserver !== "function") return;
+      this.resizeObserver = new window.ResizeObserver((entries) => {
+        let changed = false;
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const el = entry.target;
+          const key = el.getAttribute("data-id");
+          if (!key || this.rowNodes.get(key) !== el) continue;
+          let measured = 0;
+          if (entry.borderBoxSize && entry.borderBoxSize.length > 0) {
+            measured = entry.borderBoxSize[0].blockSize;
+          } else if (entry.contentRect) {
+            measured = el.getBoundingClientRect().height || entry.contentRect.height;
+          }
+          if (measured > 0) {
+            const rounded = Math.ceil(measured);
+            const prev = this.heightCache.get(key) || this.defaultRowHeight;
+            if (Math.abs(rounded - prev) >= 1) {
+              this.heightCache.set(key, rounded);
+              changed = true;
+            }
+          }
+        }
+        if (changed && !this.measureRaf) {
+          this.measureRaf = window.requestAnimationFrame(() => {
+            this.measureRaf = 0;
+            this.rebuildOffsets();
+            this._syncSpacers();
+            this.render(false);
+          });
+        }
+      });
+    }
+
+    _bindFocusTracking() {
+      if (!this.containerEl) return;
+      this.containerEl.addEventListener("focusin", (e) => {
+        const row = e.target && e.target.closest ? e.target.closest("[data-id]") : null;
+        if (!row || !this.containerEl.contains(row)) return;
+        const facilityId = row.getAttribute("data-id");
+        if (!facilityId) return;
+        this.lastFocusedLogical = {
+          facilityId,
+          controlSelector: getRowControlSelector(e.target),
+        };
+      });
+      this.containerEl.addEventListener("focusout", (e) => {
+        const next = e.relatedTarget;
+        if (next && next !== document.body && !this.containerEl.contains(next)) {
+          this.lastFocusedLogical = null;
+        }
+      });
+    }
+
+    getRowHeight(item) {
+      const key = this.getKey(item);
+      return this.heightCache.get(key) || this.defaultRowHeight;
+    }
+
+    rebuildOffsets() {
+      const items = this.getItems();
+      const len = items.length;
+      const offsets = new Array(len + 1);
+      offsets[0] = 0;
+      for (let i = 0; i < len; i++) {
+        offsets[i + 1] = offsets[i] + this.getRowHeight(items[i]);
+      }
+      this.offsets = offsets;
+      this.totalHeight = offsets[len];
+      return offsets;
+    }
+
+    getRowMetrics(index) {
+      const items = this.getItems();
+      if (this.offsets.length !== items.length + 1) {
+        this.rebuildOffsets();
+      }
+      if (index < 0 || index >= items.length) {
+        return { top: 0, height: this.defaultRowHeight };
+      }
+      const top = this.offsets[index];
+      const height = this.offsets[index + 1] - top;
+      return { top, height };
+    }
+
+    _findIndexAtOffset(targetY) {
+      const offsets = this.offsets;
+      const len = offsets.length - 1;
+      if (len <= 0 || targetY <= 0) return 0;
+      if (targetY >= offsets[len]) return len - 1;
+      let lo = 0;
+      let hi = len - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (offsets[mid + 1] <= targetY) {
+          lo = mid + 1;
+        } else if (offsets[mid] > targetY) {
+          hi = mid - 1;
+        } else {
+          return mid;
+        }
+      }
+      return Math.max(0, Math.min(len - 1, lo));
+    }
+
+    _syncSpacers() {
+      const items = this.getItems();
+      const total = items.length;
+      if (total === 0 || this.windowStart < 0 || this.windowEnd < 0) return;
+      const topHeight = this.offsets[this.windowStart] || 0;
+      const bottomHeight = Math.max(0, this.totalHeight - (this.offsets[this.windowEnd] || 0));
+      if (this.topSpacerEl) {
+        this.updateSpacer(this.topSpacerEl, topHeight);
+      }
+      if (this.bottomSpacerEl) {
+        this.updateSpacer(this.bottomSpacerEl, bottomHeight);
+      }
+    }
+
+    _unobserveAll() {
+      if (this.resizeObserver) {
+        this.rowNodes.forEach((node) => this.resizeObserver.unobserve(node));
+      }
+    }
+
+    resetWindow() {
+      this.windowStart = -1;
+      this.windowEnd = -1;
+    }
+
+    invalidateHeights() {
+      this.heightCache.clear();
+      this.rebuildOffsets();
+      this.resetWindow();
+    }
+
+    scrollToKey(key, options) {
+      const items = this.getItems();
+      const rowIdx = items.findIndex((item) => this.getKey(item) === key);
+      if (rowIdx === -1) return -1;
+      if (this.scrollEl) {
+        const { top, height } = this.getRowMetrics(rowIdx);
+        const headerHeight = this.getHeaderHeight();
+        const visibleHeight = Math.max(
+          this.defaultRowHeight,
+          (this.scrollEl.clientHeight || this.defaultViewportHeight) - headerHeight
+        );
+        const rowBottom = top + height;
+        if (top < this.scrollEl.scrollTop || rowBottom > this.scrollEl.scrollTop + visibleHeight) {
+          const align = options && options.align ? options.align : "center";
+          if (align === "nearest") {
+            this.scrollEl.scrollTop =
+              top < this.scrollEl.scrollTop
+                ? Math.max(0, top)
+                : Math.max(0, rowBottom - visibleHeight);
+          } else {
+            this.scrollEl.scrollTop = Math.max(
+              0,
+              top - Math.floor(visibleHeight / 2) + Math.floor(height / 2)
+            );
+          }
+        }
+      }
+      this.render(true);
+      return rowIdx;
+    }
+
+    focusControl(facilityId, controlSelector) {
+      if (!facilityId) return false;
+      const idx = this.scrollToKey(facilityId, { align: "nearest" });
+      if (idx === -1) return false;
+      const row = this.rowNodes.get(facilityId);
+      if (!row || !document.contains(row)) return false;
+      const target =
+        (controlSelector && row.querySelector(controlSelector)) ||
+        row.querySelector(".facility-name-btn") ||
+        row.querySelector(FOCUSABLE_SELECTOR);
+      if (target && typeof target.focus === "function") {
+        target.focus({ preventScroll: false });
+        return true;
+      }
+      return false;
+    }
+
+    render(force, renderContext) {
+      if (!this.containerEl) return;
+      const ctx = renderContext !== undefined ? renderContext : this.getRenderContext();
+      const items = this.getItems();
+      const total = items.length;
+
+      if (total === 0) {
+        if (force || this.windowStart !== 0 || this.windowEnd !== 0 || !this.emptyEl) {
+          this._unobserveAll();
+          this.rowNodes.clear();
+          this.topSpacerEl = null;
+          this.bottomSpacerEl = null;
+          this.windowStart = 0;
+          this.windowEnd = 0;
+          this.offsets = [0];
+          this.totalHeight = 0;
+          this.containerEl.textContent = "";
+          this.emptyEl = this.createEmptyRow();
+          if (this.emptyEl) {
+            this.containerEl.appendChild(this.emptyEl);
+          }
+          if (this.onWindowChange) {
+            this.onWindowChange(0, 0);
+          }
+        }
+        return;
+      }
+
+      if (this.offsets.length !== total + 1) {
+        this.rebuildOffsets();
+      }
+
+      const scrollTop = this.scrollEl ? this.scrollEl.scrollTop : 0;
+      const viewportHeight =
+        this.scrollEl && this.scrollEl.clientHeight > 0
+          ? this.scrollEl.clientHeight
+          : this.defaultViewportHeight;
+
+      const firstVisible = this._findIndexAtOffset(scrollTop);
+      const lastVisible = this._findIndexAtOffset(scrollTop + viewportHeight);
+      const startIdx = Math.max(0, firstVisible - this.overscan);
+      const endIdx = Math.min(total, lastVisible + 1 + this.overscan);
+
+      if (!force && startIdx === this.windowStart && endIdx === this.windowEnd) {
+        return;
+      }
+
+      // Capture active focus inside container before reconciling DOM nodes
+      let savedFocus = null;
+      const activeEl = document.activeElement;
+      if (activeEl && this.containerEl.contains(activeEl)) {
+        const activeRow = activeEl.closest ? activeEl.closest("[data-id]") : null;
+        if (activeRow) {
+          savedFocus = {
+            el: activeEl,
+            facilityId: activeRow.getAttribute("data-id"),
+            controlSelector: getRowControlSelector(activeEl),
+          };
+          this.lastFocusedLogical = {
+            facilityId: savedFocus.facilityId,
+            controlSelector: savedFocus.controlSelector,
+          };
+        }
+      }
+
+      if (this.emptyEl && this.emptyEl.parentNode === this.containerEl) {
+        this.containerEl.removeChild(this.emptyEl);
+        this.emptyEl = null;
+      }
+
+      this.windowStart = startIdx;
+      this.windowEnd = endIdx;
+
+      const desiredKeys = new Set();
+      const desiredNodes = [];
+
+      const topHeight = this.offsets[startIdx] || 0;
+      if (topHeight > 0) {
+        if (!this.topSpacerEl) {
+          this.topSpacerEl = this.createSpacer(topHeight, "top");
+        } else {
+          this.updateSpacer(this.topSpacerEl, topHeight);
+        }
+        desiredNodes.push(this.topSpacerEl);
+      } else if (this.topSpacerEl && this.topSpacerEl.parentNode === this.containerEl) {
+        this.containerEl.removeChild(this.topSpacerEl);
+      }
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const item = items[i];
+        const key = this.getKey(item);
+        desiredKeys.add(key);
+        let rowEl = this.rowNodes.get(key);
+        if (rowEl) {
+          this.updateRow(rowEl, item, i, ctx);
+        } else {
+          rowEl = this.createRow(item, i, ctx);
+          this.rowNodes.set(key, rowEl);
+          if (this.resizeObserver) {
+            this.resizeObserver.observe(rowEl);
+          }
+        }
+        desiredNodes.push(rowEl);
+      }
+
+      const bottomHeight = Math.max(0, this.totalHeight - (this.offsets[endIdx] || 0));
+      if (bottomHeight > 0) {
+        if (!this.bottomSpacerEl) {
+          this.bottomSpacerEl = this.createSpacer(bottomHeight, "bottom");
+        } else {
+          this.updateSpacer(this.bottomSpacerEl, bottomHeight);
+        }
+        desiredNodes.push(this.bottomSpacerEl);
+      } else if (this.bottomSpacerEl && this.bottomSpacerEl.parentNode === this.containerEl) {
+        this.containerEl.removeChild(this.bottomSpacerEl);
+      }
+
+      // Remove rows that left the active window
+      for (const [key, node] of this.rowNodes.entries()) {
+        if (!desiredKeys.has(key)) {
+          if (this.resizeObserver) {
+            this.resizeObserver.unobserve(node);
+          }
+          if (node.parentNode === this.containerEl) {
+            this.containerEl.removeChild(node);
+          }
+          this.rowNodes.delete(key);
+        }
+      }
+
+      // Reconcile order in-place without moving nodes that are already positioned correctly
+      let cursor = this.containerEl.firstChild;
+      for (let i = 0; i < desiredNodes.length; i++) {
+        const node = desiredNodes[i];
+        if (cursor === node) {
+          cursor = cursor.nextSibling;
+        } else {
+          this.containerEl.insertBefore(node, cursor);
+        }
+      }
+
+      // Remove any stray nodes
+      while (cursor) {
+        const next = cursor.nextSibling;
+        this.containerEl.removeChild(cursor);
+        cursor = next;
+      }
+
+      // Restore focus if sorting/reordering moved the active element or if a focused row re-entered
+      if (savedFocus && document.activeElement !== savedFocus.el) {
+        const row = this.rowNodes.get(savedFocus.facilityId);
+        if (row && document.contains(row)) {
+          const target =
+            (savedFocus.controlSelector && row.querySelector(savedFocus.controlSelector)) ||
+            row.querySelector(".facility-name-btn");
+          if (target && typeof target.focus === "function") {
+            target.focus({ preventScroll: true });
+          }
+        }
+      } else if (
+        !savedFocus &&
+        this.lastFocusedLogical &&
+        (document.activeElement === document.body || !document.activeElement)
+      ) {
+        const row = this.rowNodes.get(this.lastFocusedLogical.facilityId);
+        if (row && document.contains(row)) {
+          const target =
+            (this.lastFocusedLogical.controlSelector &&
+              row.querySelector(this.lastFocusedLogical.controlSelector)) ||
+            row.querySelector(".facility-name-btn");
+          if (target && typeof target.focus === "function") {
+            target.focus({ preventScroll: true });
+          }
+        }
+      }
+
+      if (this.onWindowChange) {
+        this.onWindowChange(startIdx, endIdx);
+      }
+    }
+  }
+
+  /**
+   * Shared overlay & focus coordinator (WCAG 2.2 SC 2.1.1, 2.4.3, 1.4.10).
+   * Coordinates mobile #narrative-panel modal focus trap + inert background,
+   * map popup logical focus restoration, autocomplete popup focus, and mobile filters.
+   */
+  function createOverlayFocusManager() {
+    let modalActive = false;
+    let modalReturnEl = null;
+    let pendingPopupTarget = null;
+    let shouldFocusPopup = false;
+
+    function isMobileViewport() {
+      return window.innerWidth <= MOBILE_BREAKPOINT;
+    }
+
+    function setBackgroundInert(isInert) {
+      const workspace = document.getElementById("map-workspace");
+      const skipLinks = document.querySelector(".skip-links");
+      [workspace, skipLinks].forEach((el) => {
+        if (!el) return;
+        if ("inert" in el) {
+          el.inert = isInert;
+        }
+        if (isInert) {
+          el.setAttribute("aria-hidden", "true");
+        } else {
+          el.removeAttribute("aria-hidden");
+        }
+      });
+    }
+
+    function collapseMobileFilters(restoreFocus) {
+      const filterBarEl = document.getElementById("facility-filter-bar");
+      const filterGroupEl = document.getElementById("filter-controls-group");
+      const toggleFiltersBtn = document.getElementById("toggle-filters-btn");
+      if (!filterBarEl || filterBarEl.classList.contains("is-collapsed")) return false;
+      filterBarEl.classList.add("is-collapsed");
+      if (filterGroupEl) filterGroupEl.classList.remove("is-open");
+      if (toggleFiltersBtn) {
+        toggleFiltersBtn.setAttribute("aria-expanded", "false");
+        if (restoreFocus && isElementVisible(toggleFiltersBtn)) {
+          toggleFiltersBtn.focus({ preventScroll: true });
+        }
+      }
+      return true;
+    }
+
+    function openMobileDrawerModal(openerEl) {
+      const panel = document.getElementById("narrative-panel");
+      if (!panel) return;
+      if (!isMobileViewport()) {
+        exitMobileDrawerModal(false);
+        return;
+      }
+      collapseMobileFilters(false);
+      modalActive = true;
+      modalReturnEl = openerEl || document.getElementById("mobile-drawer-open");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-modal", "true");
+      setBackgroundInert(true);
+
+      const toggleBtn = document.getElementById("drawer-toggle");
+      const focusTarget =
+        (toggleBtn && isElementVisible(toggleBtn) ? toggleBtn : null) ||
+        getFocusableElements(panel)[0] ||
+        panel;
+      if (focusTarget === panel && !panel.hasAttribute("tabindex")) {
+        panel.setAttribute("tabindex", "-1");
+      }
+      window.requestAnimationFrame(() => {
+        if (modalActive && focusTarget && typeof focusTarget.focus === "function") {
+          focusTarget.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    function exitMobileDrawerModal(restoreFocus) {
+      const panel = document.getElementById("narrative-panel");
+      const wasModal = modalActive;
+      modalActive = false;
+      if (panel) {
+        panel.removeAttribute("role");
+        panel.removeAttribute("aria-modal");
+      }
+      setBackgroundInert(false);
+
+      if (restoreFocus) {
+        const mobileOpenBtn = document.getElementById("mobile-drawer-open");
+        const desktopToggleBtn = document.getElementById("drawer-toggle");
+        const target = isMobileViewport()
+          ? (modalReturnEl && isElementVisible(modalReturnEl) ? modalReturnEl : mobileOpenBtn)
+          : desktopToggleBtn;
+        modalReturnEl = null;
+        if (target && isElementVisible(target)) {
+          window.requestAnimationFrame(() => {
+            target.focus({ preventScroll: true });
+          });
+        }
+      } else if (wasModal) {
+        modalReturnEl = null;
+      }
+    }
+
+    function syncViewportMode() {
+      const panel = document.getElementById("narrative-panel");
+      if (!panel) return;
+      const isCollapsed = panel.classList.contains("is-collapsed");
+      if (!isMobileViewport() && modalActive) {
+        exitMobileDrawerModal(false);
+      } else if (isMobileViewport() && !isCollapsed && !modalActive) {
+        openMobileDrawerModal(document.getElementById("mobile-drawer-open"));
+      }
+    }
+
+    function preparePopupFocus(target) {
+      pendingPopupTarget = target || null;
+      shouldFocusPopup = true;
+      state.shouldFocusPopup = true;
+      state.lastTriggerEl = target && target.element ? target.element : null;
+    }
+
+    function handlePopupOpen(e) {
+      const popupEl = e.popup && e.popup.getElement();
+      if (!popupEl) return;
+      const wrapper = popupEl.querySelector(".leaflet-popup-content-wrapper");
+      if (wrapper) {
+        wrapper.setAttribute("tabindex", "-1");
+        if (shouldFocusPopup || state.shouldFocusPopup) {
+          wrapper.focus({ preventScroll: true });
+          shouldFocusPopup = false;
+          state.shouldFocusPopup = false;
+        }
+      }
+      const closeBtn = popupEl.querySelector(".leaflet-popup-close-button");
+      if (closeBtn && !closeBtn.dataset.a11yBound) {
+        closeBtn.dataset.a11yBound = "true";
+        closeBtn.setAttribute("aria-label", "Close facility details popup");
+        closeBtn.addEventListener("keydown", (ev) => {
+          if (ev.key === " ") {
+            ev.preventDefault();
+            closeBtn.click();
+          }
+        });
+      }
+    }
+
+    function restorePopupTriggerFocus() {
+      const target = pendingPopupTarget;
+      const legacyTrigger = state.lastTriggerEl;
+      pendingPopupTarget = null;
+      state.lastTriggerEl = null;
+      shouldFocusPopup = false;
+      state.shouldFocusPopup = false;
+
+      window.requestAnimationFrame(() => {
+        if (target && target.element && isElementVisible(target.element)) {
+          target.element.focus({ preventScroll: true });
+          return;
+        }
+        if (target && target.facilityId && state.tableVirtualController) {
+          const restored = state.tableVirtualController.focusControl(
+            target.facilityId,
+            target.controlSelector
+          );
+          if (restored) return;
+        }
+        if (legacyTrigger && isElementVisible(legacyTrigger)) {
+          legacyTrigger.focus({ preventScroll: true });
+          return;
+        }
+        if (target && target.fallbackId) {
+          const fallbackEl = document.getElementById(target.fallbackId);
+          if (fallbackEl && isElementVisible(fallbackEl)) {
+            fallbackEl.focus({ preventScroll: true });
+          }
+        }
+      });
+    }
+
+    function handleGlobalKeydown(e) {
+      const panel = document.getElementById("narrative-panel");
+      // 1. Focus trap for modal mobile narrative drawer (also acts as fallback when inert is unsupported)
+      if (e.key === "Tab" && modalActive && panel && !panel.classList.contains("is-collapsed")) {
+        const focusables = getFocusableElements(panel);
+        if (!focusables.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!panel.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+
+      if (e.key !== "Escape") return;
+
+      // 2. Escape priority: Mobile narrative drawer -> Leaflet layer control -> Map popup/tooltip -> Expanded mobile filters
+      if (modalActive && panel && !panel.classList.contains("is-collapsed")) {
+        e.preventDefault();
+        setDrawerCollapsed(true, { restoreFocus: true });
+        return;
+      }
+
+      if (state.layerControlEnhancer && state.layerControlEnhancer.isExpanded()) {
+        e.preventDefault();
+        state.layerControlEnhancer.collapse({ restoreFocus: true });
+        return;
+      }
+
+      if (
+        state.activeTooltipMarker &&
+        typeof state.activeTooltipMarker.isTooltipOpen === "function" &&
+        state.activeTooltipMarker.isTooltipOpen()
+      ) {
+        cancelTooltipClose();
+        state.activeTooltipMarker.closeTooltip();
+      }
+
+      if (state.map && state.map._popup) {
+        e.preventDefault();
+        state.map.closePopup();
+        return;
+      }
+
+      const filterBarEl = document.getElementById("facility-filter-bar");
+      if (
+        filterBarEl &&
+        !filterBarEl.classList.contains("is-collapsed") &&
+        (filterBarEl.contains(document.activeElement) || isMobileViewport())
+      ) {
+        e.preventDefault();
+        collapseMobileFilters(true);
+      }
+    }
+
+    document.addEventListener("keydown", handleGlobalKeydown);
+
+    return {
+      isMobileViewport,
+      isModalActive: () => modalActive,
+      openMobileDrawerModal,
+      exitMobileDrawerModal,
+      syncViewportMode,
+      collapseMobileFilters,
+      preparePopupFocus,
+      handlePopupOpen,
+      restorePopupTriggerFocus,
+    };
+  }
+
+  /**
+   * Enhances L.control.layers with Space/Enter activation, Escape dismissal,
+   * focus return, and synced aria-expanded (WCAG 2.2 SC 2.1.1, SC 4.1.2).
+   */
+  function enhanceLeafletLayerControl(layerControl) {
+    if (!layerControl || typeof layerControl.getContainer !== "function") {
+      return { isExpanded: () => false, collapse: () => {} };
+    }
+    const container = layerControl.getContainer();
+    if (!container) return { isExpanded: () => false, collapse: () => {} };
+
+    const toggle = container.querySelector(".leaflet-control-layers-toggle");
+    const list = container.querySelector(".leaflet-control-layers-list");
+    const listId = "leaflet-layers-list";
+    if (list && !list.id) {
+      list.id = listId;
+    }
+
+    function isExpanded() {
+      return container.classList.contains("leaflet-control-layers-expanded");
+    }
+
+    function syncAriaExpanded() {
+      if (toggle) {
+        toggle.setAttribute("aria-expanded", String(isExpanded()));
+      }
+    }
+
+    function expandPanel(focusFirstInput) {
+      if (typeof layerControl.expand === "function") {
+        layerControl.expand();
+      } else {
+        container.classList.add("leaflet-control-layers-expanded");
+      }
+      syncAriaExpanded();
+      if (focusFirstInput && list) {
+        const firstInput = list.querySelector("input");
+        if (firstInput) {
+          window.requestAnimationFrame(() => firstInput.focus({ preventScroll: true }));
+        }
+      }
+    }
+
+    function collapsePanel(options) {
+      const wasExpanded = isExpanded();
+      if (typeof layerControl.collapse === "function") {
+        layerControl.collapse();
+      } else {
+        container.classList.remove("leaflet-control-layers-expanded");
+      }
+      syncAriaExpanded();
+      if (wasExpanded && options && options.restoreFocus && toggle) {
+        window.requestAnimationFrame(() => toggle.focus({ preventScroll: true }));
+      }
+    }
+
+    if (toggle) {
+      toggle.setAttribute("role", "button");
+      toggle.setAttribute("aria-label", "Map layers");
+      if (list && list.id) {
+        toggle.setAttribute("aria-controls", list.id);
+      }
+      syncAriaExpanded();
+
+      toggle.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if (isExpanded()) {
+              collapsePanel({ restoreFocus: false });
+            } else {
+              expandPanel(true);
+            }
+          }
+        },
+        true
+      );
+    }
+
+    container.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && isExpanded()) {
+        e.preventDefault();
+        e.stopPropagation();
+        collapsePanel({ restoreFocus: true });
+      }
+    });
+
+    if (typeof window.MutationObserver === "function") {
+      const observer = new window.MutationObserver(syncAriaExpanded);
+      observer.observe(container, { attributes: true, attributeFilter: ["class"] });
+    }
+
+    return {
+      isExpanded,
+      expand: () => expandPanel(true),
+      collapse: collapsePanel,
+      syncAriaExpanded,
+    };
   }
 
   function slugify(text) {
@@ -873,6 +1673,11 @@
       })
       .addTo(map);
 
+    state.layerControlEnhancer = enhanceLeafletLayerControl(layerControl);
+    if (!state.overlayFocusManager) {
+      state.overlayFocusManager = createOverlayFocusManager();
+    }
+
     createPanResetControl(map);
 
     map.on("baselayerchange", (e) => {
@@ -929,8 +1734,15 @@
           if (!map.hasLayer(entry.layerGroup)) {
             entry.layerGroup.addTo(map);
           }
-          state.lastTriggerEl = mapContainer;
-          state.shouldFocusPopup = true;
+          if (state.overlayFocusManager) {
+            state.overlayFocusManager.preparePopupFocus({
+              element: mapContainer,
+              fallbackId: "map-container",
+            });
+          } else {
+            state.lastTriggerEl = mapContainer;
+            state.shouldFocusPopup = true;
+          }
           entry.hitMarker.openPopup();
           announce(`Opened details for ${entry.ariaLabel}`);
         } else if (e.key === "Escape" && !map._popup) {
@@ -943,27 +1755,10 @@
       clearKeyboardMarkerFocus();
     });
 
-    // Manage focus on popup open/close (WCAG 2.2 SC 2.1.1, SC 2.4.3)
+    // Manage focus on popup open/close via OverlayFocusManager (WCAG 2.2 SC 2.1.1, SC 2.4.3)
     map.on("popupopen", (e) => {
-      const popupEl = e.popup && e.popup.getElement();
-      if (!popupEl) return;
-      const wrapper = popupEl.querySelector(".leaflet-popup-content-wrapper");
-      if (wrapper) {
-        wrapper.setAttribute("tabindex", "-1");
-        if (state.shouldFocusPopup) {
-          wrapper.focus({ preventScroll: true });
-          state.shouldFocusPopup = false;
-        }
-      }
-      const closeBtn = popupEl.querySelector(".leaflet-popup-close-button");
-      if (closeBtn) {
-        closeBtn.setAttribute("aria-label", "Close facility details popup");
-        closeBtn.addEventListener("keydown", (ev) => {
-          if (ev.key === " ") {
-            ev.preventDefault();
-            closeBtn.click();
-          }
-        });
+      if (state.overlayFocusManager) {
+        state.overlayFocusManager.handlePopupOpen(e);
       }
     });
 
@@ -975,27 +1770,8 @@
       ) {
         clearKeyboardMarkerFocus();
       }
-      if (state.lastTriggerEl && document.contains(state.lastTriggerEl)) {
-        const trigger = state.lastTriggerEl;
-        state.lastTriggerEl = null;
-        window.requestAnimationFrame(() => {
-          trigger.focus({ preventScroll: true });
-        });
-      }
-    });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      if (
-        state.activeTooltipMarker &&
-        typeof state.activeTooltipMarker.isTooltipOpen === "function" &&
-        state.activeTooltipMarker.isTooltipOpen()
-      ) {
-        cancelTooltipClose();
-        state.activeTooltipMarker.closeTooltip();
-      }
-      if (map._popup) {
-        map.closePopup();
+      if (state.overlayFocusManager) {
+        state.overlayFocusManager.restorePopupTriggerFocus();
       }
     });
 
@@ -1668,94 +2444,131 @@
     updateSortHeaders();
   }
 
-  function renderTableWindow(force) {
-    const tbodyEl = document.getElementById("facility-tbody");
-    if (!tbodyEl) return;
-
-    const sorted = state.sortedFiltered;
-    const total = sorted.length;
-
-    if (total === 0) {
-      if (force || state.tableWindow.start !== 0 || state.tableWindow.end !== 0) {
-        state.tableWindow.start = 0;
-        state.tableWindow.end = 0;
-        tbodyEl.innerHTML =
-          '<tr class="facility-table-empty-row"><td colspan="13" class="facility-table-empty">No facilities match the active filters.</td></tr>';
-      }
-      return;
+  function syncTableHeaderScrollPadding() {
+    const wrap = document.getElementById("facility-table-wrap") || document.querySelector(".drawer-table-wrap");
+    const thead = document.querySelector("#facility-table thead");
+    if (wrap && thead && thead.offsetHeight > 0) {
+      wrap.style.setProperty("--table-header-height", `${thead.offsetHeight}px`);
     }
+  }
 
-    const wrap = document.querySelector(".drawer-table-wrap");
-    const scrollTop = wrap ? wrap.scrollTop : 0;
-    const viewportHeight =
-      wrap && wrap.clientHeight > 0 ? wrap.clientHeight : TABLE_DEFAULT_VIEWPORT_HEIGHT;
+  function buildFacilityRowElement(f, ctx) {
+    const isChecked = ctx.compareSet.has(f.id);
+    const isDisabled = !isChecked && ctx.atLimit;
+    const isActive = f.id === state.activeFacilityId;
+    const rowClasses = [];
+    if (isActive) rowClasses.push("active-row");
+    if (f.isFlagged) rowClasses.push("flagged-row");
+    const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
+    const preaRateClass = f.prea_rate > ctx.baselineRate ? " cell-prea-high" : "";
+    const checkboxTitle = isDisabled
+      ? "Maximum 4 facilities can be compared"
+      : isChecked
+      ? "Remove from comparison"
+      : "Add to comparison";
 
-    const startIdx = Math.max(0, Math.floor(scrollTop / TABLE_ROW_HEIGHT) - TABLE_OVERSCAN);
-    const endIdx = Math.min(
-      total,
-      Math.ceil((scrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + TABLE_OVERSCAN
-    );
+    const holder = document.createElement("tbody");
+    holder.innerHTML =
+      `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
+      `<td class="col-check"><input type="checkbox" class="compare-checkbox target-min" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
+      `<th scope="row" class="cell-facility"><button type="button" class="facility-name-btn" data-id="${f.idEsc}" title="Inspect ${f.nameTitleEsc} on map"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</button></th>` +
+      `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
+      `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
+      `<td class="num">${f.populationFmt}</td>` +
+      `<td class="num">${f.occupancyFmt}</td>` +
+      `<td class="num">${f.staffRatioFmt}</td>` +
+      `<td class="${f.psychClass}">${f.psychText}</td>` +
+      `<td class="num">${f.activeProgramsFmt}</td>` +
+      `<td class="num">${f.maxCustodyFmt}</td>` +
+      `<td class="num${f.preaClass}">${f.preaIncidentsFmt}</td>` +
+      `<td class="num${preaRateClass}">${f.preaRateFmt}</td>` +
+      `<td class="col-action"><button type="button" class="row-copy-btn target-min" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
+      "</tr>";
+    return holder.firstElementChild;
+  }
 
-    if (!force && startIdx === state.tableWindow.start && endIdx === state.tableWindow.end) {
-      return;
-    }
-
-    state.tableWindow.start = startIdx;
-    state.tableWindow.end = endIdx;
-
-    const compareSet = new Set(state.compareIds);
-    const atLimit = state.compareIds.length >= MAX_COMPARE;
-    const baselineRate = state.nationalBaseline ? state.nationalBaseline.preaRate : 1.24;
-    const parts = [];
-
-    if (startIdx > 0) {
-      parts.push(
-        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="13" style="height:${startIdx * TABLE_ROW_HEIGHT}px"></td></tr>`
-      );
-    }
-
-    for (let i = startIdx; i < endIdx; i++) {
-      const f = sorted[i];
-      const isChecked = compareSet.has(f.id);
-      const isDisabled = !isChecked && atLimit;
-      const isActive = f.id === state.activeFacilityId;
-      const rowClasses = [];
-      if (isActive) rowClasses.push("active-row");
-      if (f.isFlagged) rowClasses.push("flagged-row");
-      const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
-      const preaRateClass = f.prea_rate > baselineRate ? " cell-prea-high" : "";
-      const checkboxTitle = isDisabled
+  function updateFacilityRowElement(tr, f, ctx) {
+    const isChecked = ctx.compareSet.has(f.id);
+    const isDisabled = !isChecked && ctx.atLimit;
+    const isActive = f.id === state.activeFacilityId;
+    tr.classList.toggle("active-row", isActive);
+    tr.classList.toggle("flagged-row", Boolean(f.isFlagged));
+    const cb = tr.querySelector(".compare-checkbox");
+    if (cb) {
+      cb.checked = isChecked;
+      cb.disabled = isDisabled;
+      cb.title = isDisabled
         ? "Maximum 4 facilities can be compared"
         : isChecked
         ? "Remove from comparison"
         : "Add to comparison";
-
-      parts.push(
-        `<tr data-id="${f.idEsc}"${rowClassAttr}>` +
-          `<td class="col-check"><input type="checkbox" class="compare-checkbox target-min" data-id="${f.idEsc}" aria-label="Compare ${f.nameTitleEsc}" title="${checkboxTitle}"${isChecked ? " checked" : ""}${isDisabled ? " disabled" : ""}></td>` +
-          `<th scope="row" class="cell-facility"><button type="button" class="facility-name-btn" data-id="${f.idEsc}" title="Inspect ${f.nameTitleEsc} on map"><span class="cell-facility-name">${f.nameTitleEsc}</span>${f.tableFlagBadgeHtml}</button></th>` +
-          `<td class="cell-muted" title="${f.stateTitleEsc}">${f.stateAbbrEsc}</td>` +
-          `<td class="cell-muted">${f.jurisdictionTitleEsc}</td>` +
-          `<td class="num">${f.populationFmt}</td>` +
-          `<td class="num">${f.occupancyFmt}</td>` +
-          `<td class="num">${f.staffRatioFmt}</td>` +
-          `<td class="${f.psychClass}">${f.psychText}</td>` +
-          `<td class="num">${f.activeProgramsFmt}</td>` +
-          `<td class="num">${f.maxCustodyFmt}</td>` +
-          `<td class="num${f.preaClass}">${f.preaIncidentsFmt}</td>` +
-          `<td class="num${preaRateClass}">${f.preaRateFmt}</td>` +
-          `<td class="col-action"><button type="button" class="row-copy-btn target-min" data-id="${f.idEsc}" title="Copy direct link to this facility" aria-label="Copy link to ${f.nameTitleEsc}">${LINK_ICON_SVG}</button></td>` +
-          "</tr>"
-      );
     }
+  }
 
-    if (endIdx < total) {
-      parts.push(
-        `<tr class="table-spacer-row" aria-hidden="true"><td colspan="13" style="height:${(total - endIdx) * TABLE_ROW_HEIGHT}px"></td></tr>`
-      );
-    }
+  function ensureTableVirtualController() {
+    if (state.tableVirtualController) return state.tableVirtualController;
+    const tbodyEl = document.getElementById("facility-tbody");
+    const wrapEl =
+      document.getElementById("facility-table-wrap") || document.querySelector(".drawer-table-wrap");
+    if (!tbodyEl) return null;
 
-    tbodyEl.innerHTML = parts.join("");
+    state.tableVirtualController = new VirtualWindowController({
+      containerEl: tbodyEl,
+      scrollEl: wrapEl,
+      getItems: () => state.sortedFiltered,
+      getKey: (f) => f.id,
+      defaultRowHeight: TABLE_ROW_HEIGHT,
+      overscan: TABLE_OVERSCAN,
+      defaultViewportHeight: TABLE_DEFAULT_VIEWPORT_HEIGHT,
+      getHeaderHeight: () => {
+        const thead = document.querySelector("#facility-table thead");
+        return thead ? thead.offsetHeight : 36;
+      },
+      getRenderContext: () => ({
+        compareSet: new Set(state.compareIds),
+        atLimit: state.compareIds.length >= MAX_COMPARE,
+        baselineRate: state.nationalBaseline ? state.nationalBaseline.preaRate : 1.24,
+      }),
+      createRow: (f, _idx, ctx) => buildFacilityRowElement(f, ctx),
+      updateRow: (tr, f, _idx, ctx) => updateFacilityRowElement(tr, f, ctx),
+      createEmptyRow: () => {
+        const holder = document.createElement("tbody");
+        holder.innerHTML =
+          '<tr class="facility-table-empty-row"><td colspan="13" class="facility-table-empty">No facilities match the active filters.</td></tr>';
+        return holder.firstElementChild;
+      },
+      createSpacer: (height) => {
+        const tr = document.createElement("tr");
+        tr.className = "table-spacer-row";
+        tr.setAttribute("aria-hidden", "true");
+        const td = document.createElement("td");
+        td.colSpan = 13;
+        td.style.height = `${height}px`;
+        tr.appendChild(td);
+        return tr;
+      },
+      updateSpacer: (tr, height) => {
+        const td = tr.firstElementChild;
+        if (td) td.style.height = `${height}px`;
+      },
+      onWindowChange: (start, end) => {
+        state.tableWindow.start = start;
+        state.tableWindow.end = end;
+      },
+    });
+    return state.tableVirtualController;
+  }
+
+  function renderTableWindow(force) {
+    const controller = ensureTableVirtualController();
+    if (!controller) return;
+    syncTableHeaderScrollPadding();
+    const ctx = {
+      compareSet: new Set(state.compareIds),
+      atLimit: state.compareIds.length >= MAX_COMPARE,
+      baselineRate: state.nationalBaseline ? state.nationalBaseline.preaRate : 1.24,
+    };
+    controller.render(Boolean(force), ctx);
   }
 
   function renderTable(options) {
@@ -1767,8 +2580,15 @@
     state.tableDirty = false;
     state.tableWindow.start = -1;
     state.tableWindow.end = -1;
+    const controller = ensureTableVirtualController();
+    if (controller) {
+      controller.rebuildOffsets();
+      controller.resetWindow();
+    }
     if (opts.resetScroll) {
-      const wrap = document.querySelector(".drawer-table-wrap");
+      const wrap =
+        document.getElementById("facility-table-wrap") ||
+        document.querySelector(".drawer-table-wrap");
       if (wrap) wrap.scrollTop = 0;
     }
     renderTableWindow(true);
@@ -1881,25 +2701,9 @@
     const tbodyEl = document.getElementById("facility-tbody");
     if (tbodyEl) {
       if (opts.scrollRow && state.drawerOpen) {
-        const rowIdx = state.sortedFiltered.findIndex((item) => item.id === id);
-        if (rowIdx !== -1) {
-          const wrap = document.querySelector(".drawer-table-wrap");
-          if (wrap) {
-            const thead = document.querySelector("#facility-table thead");
-            const headerHeight = thead ? thead.offsetHeight : 28;
-            const visibleHeight = Math.max(
-              TABLE_ROW_HEIGHT,
-              (wrap.clientHeight || TABLE_DEFAULT_VIEWPORT_HEIGHT) - headerHeight
-            );
-            const rowTop = rowIdx * TABLE_ROW_HEIGHT;
-            const rowBottom = rowTop + TABLE_ROW_HEIGHT;
-            if (rowTop < wrap.scrollTop || rowBottom > wrap.scrollTop + visibleHeight) {
-              wrap.scrollTop = Math.max(
-                0,
-                rowTop - Math.floor(visibleHeight / 2) + Math.floor(TABLE_ROW_HEIGHT / 2)
-              );
-            }
-          }
+        const controller = ensureTableVirtualController();
+        if (controller) {
+          controller.scrollToKey(id, { align: "center" });
           renderTableWindow(true);
         }
       }
@@ -2607,10 +3411,30 @@
       targetZoom
     );
 
-    state.map.once("moveend", () => {
+    if (state.overlayFocusManager) {
+      state.overlayFocusManager.preparePopupFocus({
+        element: searchInput,
+        fallbackId: "search-input",
+      });
+    } else {
+      state.lastTriggerEl = searchInput;
+      state.shouldFocusPopup = true;
+    }
+
+    const openSelectedPopup = () => {
       entry.marker.openPopup();
-    });
-    state.map.flyTo(offsetCenter, targetZoom, { duration: 0.6 });
+    };
+    const currentCenter = state.map.getCenter();
+    if (
+      currentCenter &&
+      currentCenter.distanceTo(offsetCenter) < 1 &&
+      state.map.getZoom() === targetZoom
+    ) {
+      openSelectedPopup();
+    } else {
+      state.map.once("moveend", openSelectedPopup);
+      state.map.flyTo(offsetCenter, targetZoom, { duration: 0.6 });
+    }
   }
 
   function renderAutocomplete(rawQuery) {
@@ -2852,18 +3676,37 @@
     );
   }
 
-  function setDrawerCollapsed(collapsed) {
+  function setDrawerCollapsed(collapsed, options) {
+    const opts = options || {};
     const panel = document.getElementById("narrative-panel");
     const toggleBtn = document.getElementById("drawer-toggle");
+    const mobileOpenBtn = document.getElementById("mobile-drawer-open");
     const backdrop = document.getElementById("drawer-backdrop");
     if (!panel || !toggleBtn) return;
 
+    const wasCollapsed = panel.classList.contains("is-collapsed");
     panel.classList.toggle("is-collapsed", collapsed);
-    toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+    const expandedStr = String(!collapsed);
+    toggleBtn.setAttribute("aria-expanded", expandedStr);
+    if (mobileOpenBtn) {
+      mobileOpenBtn.setAttribute("aria-expanded", expandedStr);
+    }
 
+    const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
     if (backdrop) {
-      const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
       backdrop.classList.toggle("is-visible", isMobile && !collapsed);
+    }
+
+    if (state.overlayFocusManager) {
+      if (!collapsed && isMobile) {
+        state.overlayFocusManager.openMobileDrawerModal(opts.openerEl || mobileOpenBtn);
+      } else if (collapsed) {
+        const shouldRestore =
+          opts.restoreFocus !== undefined
+            ? Boolean(opts.restoreFocus)
+            : !wasCollapsed && isMobile;
+        state.overlayFocusManager.exitMobileDrawerModal(shouldRestore);
+      }
     }
 
     if (state.map) {
@@ -2872,27 +3715,35 @@
   }
 
   function wireControls() {
+    if (!state.overlayFocusManager) {
+      state.overlayFocusManager = createOverlayFocusManager();
+    }
     const panel = document.getElementById("narrative-panel");
     const toggleBtn = document.getElementById("drawer-toggle");
     const mobileOpenBtn = document.getElementById("mobile-drawer-open");
     const backdrop = document.getElementById("drawer-backdrop");
 
     // Start collapsed on narrow mobile viewports so the map is immediately usable
-    setDrawerCollapsed(window.innerWidth <= MOBILE_BREAKPOINT);
+    setDrawerCollapsed(window.innerWidth <= MOBILE_BREAKPOINT, { restoreFocus: false });
 
     if (toggleBtn && panel) {
       toggleBtn.addEventListener("click", () => {
         const currentlyCollapsed = panel.classList.contains("is-collapsed");
-        setDrawerCollapsed(!currentlyCollapsed);
+        setDrawerCollapsed(!currentlyCollapsed, {
+          openerEl: toggleBtn,
+          restoreFocus: !currentlyCollapsed,
+        });
       });
     }
 
     if (mobileOpenBtn) {
-      mobileOpenBtn.addEventListener("click", () => setDrawerCollapsed(false));
+      mobileOpenBtn.addEventListener("click", () =>
+        setDrawerCollapsed(false, { openerEl: mobileOpenBtn })
+      );
     }
 
     if (backdrop) {
-      backdrop.addEventListener("click", () => setDrawerCollapsed(true));
+      backdrop.addEventListener("click", () => setDrawerCollapsed(true, { restoreFocus: true }));
     }
 
     let resizeTimer = null;
@@ -2902,18 +3753,25 @@
         const isCollapsed = panel.classList.contains("is-collapsed");
         backdrop.classList.toggle("is-visible", isMobile && !isCollapsed);
       }
+      if (state.overlayFocusManager) {
+        state.overlayFocusManager.syncViewportMode();
+      }
       if (state.map) {
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => state.map.invalidateSize(), 150);
       }
     });
 
-    // Navigation link highlighting & opening methodology details when clicked
+    // Navigation link highlighting, aria-current="location", & opening methodology details
     const navLinks = document.querySelectorAll(".drawer-nav .nav-link");
     navLinks.forEach((link) => {
       link.addEventListener("click", () => {
-        navLinks.forEach((l) => l.classList.remove("is-active"));
+        navLinks.forEach((l) => {
+          l.classList.remove("is-active");
+          l.removeAttribute("aria-current");
+        });
         link.classList.add("is-active");
+        link.setAttribute("aria-current", "location");
         if (link.dataset.section === "methodology") {
           const details = document.getElementById("methodology-details");
           if (details) details.open = true;
@@ -2931,6 +3789,7 @@
 
     // Guard Leaflet map clicks and scroll wheel under the floating filter bar
     const filterBarEl = document.getElementById("facility-filter-bar");
+    const filterGroupEl = document.getElementById("filter-controls-group");
     if (filterBarEl && typeof L !== "undefined" && L.DomEvent) {
       L.DomEvent.disableClickPropagation(filterBarEl);
       L.DomEvent.disableScrollPropagation(filterBarEl);
@@ -2941,6 +3800,9 @@
     if (toggleFiltersBtn && filterBarEl) {
       toggleFiltersBtn.addEventListener("click", () => {
         const isCollapsed = filterBarEl.classList.toggle("is-collapsed");
+        if (filterGroupEl) {
+          filterGroupEl.classList.toggle("is-open", !isCollapsed);
+        }
         toggleFiltersBtn.setAttribute("aria-expanded", String(!isCollapsed));
       });
     }
@@ -3320,9 +4182,19 @@
         }
         const nameBtn = e.target.closest(".facility-name-btn");
         if (nameBtn) {
-          state.lastTriggerEl = nameBtn;
-          state.shouldFocusPopup = true;
-          selectFacility(nameBtn.getAttribute("data-id"), {
+          const fid = nameBtn.getAttribute("data-id");
+          if (state.overlayFocusManager) {
+            state.overlayFocusManager.preparePopupFocus({
+              element: nameBtn,
+              facilityId: fid,
+              controlSelector: ".facility-name-btn",
+              fallbackId: "facility-drawer-toggle-btn",
+            });
+          } else {
+            state.lastTriggerEl = nameBtn;
+            state.shouldFocusPopup = true;
+          }
+          selectFacility(fid, {
             panMap: true,
             openPopup: true,
             scrollRow: false,
@@ -3332,7 +4204,17 @@
         }
         const row = e.target.closest("tr[data-id]");
         if (row) {
-          selectFacility(row.getAttribute("data-id"), {
+          const fid = row.getAttribute("data-id");
+          const rowBtn = row.querySelector(".facility-name-btn");
+          if (state.overlayFocusManager) {
+            state.overlayFocusManager.preparePopupFocus({
+              element: rowBtn,
+              facilityId: fid,
+              controlSelector: ".facility-name-btn",
+              fallbackId: "facility-drawer-toggle-btn",
+            });
+          }
+          selectFacility(fid, {
             panMap: true,
             openPopup: true,
             scrollRow: false,
@@ -3358,9 +4240,19 @@
         }
         const nameEl = e.target.closest("[data-focus-id]");
         if (nameEl) {
-          state.lastTriggerEl = nameEl;
-          state.shouldFocusPopup = true;
-          selectFacility(nameEl.getAttribute("data-focus-id"), {
+          const fid = nameEl.getAttribute("data-focus-id");
+          if (state.overlayFocusManager) {
+            state.overlayFocusManager.preparePopupFocus({
+              element: nameEl,
+              facilityId: fid,
+              controlSelector: ".facility-name-btn",
+              fallbackId: "facility-drawer-toggle-btn",
+            });
+          } else {
+            state.lastTriggerEl = nameEl;
+            state.shouldFocusPopup = true;
+          }
+          selectFacility(fid, {
             panMap: true,
             openPopup: true,
             scrollRow: true,
@@ -3452,7 +4344,11 @@
         state.map.invalidateSize({ animate: false });
       }
       if (state.drawerOpen && state.sortedFiltered.length > 0) {
-        renderTableWindow(false);
+        syncTableHeaderScrollPadding();
+        if (state.tableVirtualController) {
+          state.tableVirtualController.invalidateHeights();
+        }
+        renderTableWindow(true);
       }
     });
   }
