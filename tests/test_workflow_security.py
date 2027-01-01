@@ -147,6 +147,24 @@ jobs:
             ],
         )
 
+    def test_data_refresh_workflow_uses_github_app_token_and_read_only_github_token(self) -> None:
+        wf_text = (WORKFLOWS_DIR / "data-refresh.yml").read_text(encoding="utf-8")
+        pr_pin = "peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77"
+
+        self.assertIsNone(re.search(r"^\s*contents:\s*write\b", wf_text, re.MULTILINE))
+        self.assertIsNone(re.search(r"^\s*pull-requests:\s*write\b", wf_text, re.MULTILINE))
+        self.assertRegex(wf_text, r"actions/create-github-app-token@[0-9a-f]{40}\b")
+        self.assertIn("vars.DATA_REFRESH_APP_ID", wf_text)
+        self.assertIn("secrets.DATA_REFRESH_APP_PRIVATE_KEY", wf_text)
+        self.assertIn("permission-contents: write", wf_text)
+        self.assertIn("permission-pull-requests: write", wf_text)
+        self.assertIn(pr_pin, wf_text)
+        self.assertIn("token: ${{ steps.app-token.outputs.token }}", wf_text)
+        self.assertLess(
+            wf_text.index("actions/create-github-app-token@"),
+            wf_text.index(pr_pin),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
