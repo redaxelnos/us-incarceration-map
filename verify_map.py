@@ -172,11 +172,25 @@ def verify(root: Path = ROOT) -> None:
     # 3. HTML unique IDs and balanced non-void tag nesting
     _check_html_structure(html_text, index_path)
 
-    # 4. Canvas renderer enabled in app.js
+    # 4. Canvas renderer enabled in app.js (no L.svg() renderer instantiation)
     assert re.search(r"preferCanvas\s*:\s*true", app_js), (
         "Missing preferCanvas: true in L.map options"
     )
     assert not re.search(r"preferCanvas\s*:\s*false", app_js), "Found preferCanvas: false in app.js"
+    assert not re.search(r"\bL\.svg\s*\(", app_js), (
+        "Found unexpected L.svg() instantiation in app.js; hit targets must use Canvas"
+    )
+
+    # 4b. Search debouncing helpers defined in app.js
+    assert re.search(r"\bSEARCH_DEBOUNCE_MS\s*=\s*\d+", app_js), (
+        "Missing SEARCH_DEBOUNCE_MS constant in app.js"
+    )
+    assert re.search(r"\bfunction\s+scheduleSearchFilter\s*\(", app_js), (
+        "Missing scheduleSearchFilter() debounce helper in app.js"
+    )
+    assert re.search(r"\bfunction\s+flushSearchFilter\s*\(", app_js), (
+        "Missing flushSearchFilter() debounce helper in app.js"
+    )
 
     # 5. Structured JSON facility dataset integrity (validated against data_manifest.json)
     expected_total, expected_tier_counts = _load_manifest_expectations(manifest_path)
