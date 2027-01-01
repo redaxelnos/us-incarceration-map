@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Security tests enforcing commit-SHA pinning in GitHub Actions workflows."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+
+# Matches a YAML `uses:` key (either as a mapping key or as the first key of a list item).
+USES_LINE_RE = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*(.+?)\s*$")
+
+# Matches a YAML key whose value starts a block scalar (e.g., `run: |`, `body: >-`).
+BLOCK_SCALAR_START_RE = re.compile(r"^(\s*)(?:-\s+)?[^#\s][^:]*:\s*[|>][0-9+-]*\s*(?:#.*)?$")
+
+# Matches an external GitHub Action or reusable workflow pinned to a 40-char lowercase hex SHA.
+PINNED_ACTION_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@]+)?@[0-9a-f]{40}$")
+
+
+def _strip_yaml_value(raw_value: str) -> str:
+    """Extract the unquoted scalar value from a YAML line, stripping inline comments."""
+    value = raw_value.strip()
+    if not value:
+        return ""
+    if value[0] in ("'", '"'):
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            return value[1:end].strip()
+        return value[1:].strip()
+    # Strip trailing inline YAML comment (` # ...`).
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
+
+
+def extract_uses_references(content: str) -> list[tuple[int, str]]:
+    """Return `(line_number, target)` pairs for all `uses:` entries in workflow YAML text."""
+    references: list[tuple[int, str]] = []
+    block_scalar_indent: int | None = None
+
+    for line_no, line in enumerate(content.splitlines(), start=1):
+        stripped = line.strip()
+
+        if block_scalar_indent is not None:
+            if not stripped:
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent > block_scalar_indent:
+                continue
+            block_scalar_indent = None
+
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        block_match = BLOCK_SCALAR_START_RE.match(line)
+        if block_match:
+            block_scalar_indent = len(block_match.group(1))
+            continue
+
+        uses_match = USES_LINE_RE.match(line)
+        if uses_match:
+            target = _strip_yaml_value(uses_match.group(1))
+            if target:
+                references.append((line_no, target))
+
+    return references
+
+
+def find_unpinned_uses(content: str) -> list[tuple[int, str]]:
+    """Return `(line_number, target)` pairs for external `uses:` entries not pinned to a 40-char SHA."""
+    violations: list[tuple[int, str]] = []
+    for line_no, target in extract_uses_references(content):
+        if target.startswith("./") or target.startswith("docker://"):
+            continue
+        if not PINNED_ACTION_RE.fullmatch(target):
+            violations.append((line_no, target))
+    return violations
+
+
+class WorkflowSecurityTest(unittest.TestCase):
+    def test_all_workflow_actions_are_pinned_to_full_commit_sha(self) -> None:
+        workflow_files = sorted(
+            [*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")],
+        )
+        self.assertTrue(workflow_files, f"No workflow files found under {WORKFLOWS_DIR}")
+
+        failures: list[str] = []
+        total_checked = 0
+
+        for workflow_path in workflow_files:
+            content = workflow_path.read_text(encoding="utf-8")
+            refs = extract_uses_references(content)
+            total_checked += len(refs)
+            for line_no, target in find_unpinned_uses(content):
+                rel_path = workflow_path.relative_to(ROOT)
+                failures.append(
+                    f"{rel_path}:{line_no}: '{target}' is not pinned to a 40-character commit SHA",
+                )
+
+        self.assertGreater(total_checked, 0, "Expected at least one `uses:` entry in workflows")
+        self.assertEqual(
+            failures,
+            [],
+            "Found unpinned GitHub Actions references:\n" + "\n".join(failures),
+        )
+
+    def test_validator_accepts_pinned_local_and_docker_references(self) -> None:
+        sample = """
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: "actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b"
+      - uses: 'owner/repo/.github/workflows/reusable.yml@184611a949513b20f61dfa428290541c8711cfdf'
+      - uses: ./.github/actions/local-setup
+      - uses: docker://alpine:3.20
+      # uses: actions/commented-out@v1
+      - name: Print example
+        run: |
+          echo "example:"
+          uses: actions/not-a-step@v1
+"""
+        self.assertEqual(find_unpinned_uses(sample), [])
+
+    def test_validator_rejects_mutable_tags_and_invalid_shas(self) -> None:
+        sample = """
+jobs:
+  build:
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@main
+      - uses: actions/setup-python@6d4fd22
+      - uses: actions/upload-artifact@CF430E030DDBB5B0ABF93D22962F4752F3646CD9
+      - uses: actions/missing-ref
+"""
+        violations = find_unpinned_uses(sample)
+        self.assertEqual(
+            [target for _, target in violations],
+            [
+                "actions/configure-pages@v5",
+                "actions/checkout@main",
+                "actions/setup-python@6d4fd22",
+                "actions/upload-artifact@CF430E030DDBB5B0ABF93D22962F4752F3646CD9",
+                "actions/missing-ref",
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

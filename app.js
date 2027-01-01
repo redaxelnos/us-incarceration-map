@@ -11,6 +11,7 @@
   const PAN_STEP_PX = 160;
   const HIT_TARGET_RADIUS = 12.5;
   const MAX_COMPARE = 4;
+  const SEARCH_DEBOUNCE_MS = 150;
 
   const VALID_TIERS = new Set(["high_stress", "standard"]);
   const VALID_JURISDICTIONS = new Set(["STATE", "FEDERAL", "COUNTY"]);
@@ -109,13 +110,15 @@
     markerById: new Map(),
     manifest: null,
     map: null,
-    hitSvgRenderer: null,
     highStressLayer: null,
     standardLayer: null,
     layerControl: null,
     markerMap: new Map(),
     lastTriggerEl: null,
     shouldFocusPopup: false,
+    keyboardFocusIndex: -1,
+    keyboardFocusFacilityId: null,
+    keyboardFocusRing: null,
     basemapTheme: "dark",
     activeTooltipMarker: null,
     tooltipCloseTimer: null,
@@ -779,8 +782,6 @@
       preferCanvas: true,
     });
 
-    state.hitSvgRenderer = L.svg();
-
     map.zoomControl.setPosition("topright");
 
     // Ensure Space activates Leaflet zoom anchors in addition to Enter
@@ -878,11 +879,68 @@
       applyBasemapMarkerPalette(e.layer === lightBasemap ? "light" : "dark");
     });
 
-    // Re-apply ARIA attributes & keyboard handlers when overlays are re-enabled
-    map.on("overlayadd", () => {
-      window.requestAnimationFrame(() => {
-        reapplyAllMarkerA11y();
+    // Reusable Canvas focus ring for O(1) keyboard marker navigation
+    state.keyboardFocusRing = L.circleMarker(DEFAULT_MAP_CENTER, {
+      radius: HIT_TARGET_RADIUS + 3,
+      color: "#38bdf8",
+      weight: 3,
+      opacity: 1,
+      fillOpacity: 0,
+      interactive: false,
+    });
+
+    const mapContainer = map.getContainer();
+    if (mapContainer) {
+      mapContainer.addEventListener("keydown", (e) => {
+        if (e.target !== mapContainer) return;
+
+        if (e.key === "]" || e.key === "[") {
+          e.preventDefault();
+          if (!state.filtered.length) {
+            clearKeyboardMarkerFocus();
+            announce("No visible facilities to navigate");
+            return;
+          }
+          if (e.key === "]") {
+            state.keyboardFocusIndex =
+              state.keyboardFocusIndex < 0
+                ? 0
+                : (state.keyboardFocusIndex + 1) % state.filtered.length;
+          } else {
+            state.keyboardFocusIndex =
+              state.keyboardFocusIndex <= 0
+                ? state.filtered.length - 1
+                : state.keyboardFocusIndex - 1;
+          }
+          const facility = state.filtered[state.keyboardFocusIndex];
+          state.keyboardFocusFacilityId = facility.id;
+          showKeyboardMarkerFocus(facility);
+        } else if (e.key === "Enter" || e.key === " ") {
+          if (
+            state.keyboardFocusIndex < 0 ||
+            state.keyboardFocusIndex >= state.filtered.length
+          ) {
+            return;
+          }
+          e.preventDefault();
+          const facility = state.filtered[state.keyboardFocusIndex];
+          const entry = state.markerMap.get(facility);
+          if (!entry) return;
+          if (!map.hasLayer(entry.layerGroup)) {
+            entry.layerGroup.addTo(map);
+          }
+          state.lastTriggerEl = mapContainer;
+          state.shouldFocusPopup = true;
+          entry.hitMarker.openPopup();
+          announce(`Opened details for ${entry.ariaLabel}`);
+        } else if (e.key === "Escape" && !map._popup) {
+          clearKeyboardMarkerFocus();
+        }
       });
+    }
+
+    map.on("click", () => {
+      clearKeyboardMarkerFocus();
     });
 
     // Manage focus on popup open/close (WCAG 2.2 SC 2.1.1, SC 2.4.3)
@@ -910,6 +968,13 @@
     });
 
     map.on("popupclose", () => {
+      if (
+        state.keyboardFocusFacilityId !== null &&
+        (!state.filtered.length ||
+          !state.filtered.some((f) => f.id === state.keyboardFocusFacilityId))
+      ) {
+        clearKeyboardMarkerFocus();
+      }
       if (state.lastTriggerEl && document.contains(state.lastTriggerEl)) {
         const trigger = state.lastTriggerEl;
         state.lastTriggerEl = null;
@@ -1233,40 +1298,41 @@
     return seen === 0 ? base : `${base} (${facility.jurisdiction} #${seen + 1})`;
   }
 
-  function applyMarkerA11y(hitMarker, facility, ariaLabel) {
-    const el = hitMarker.getElement();
-    if (!el) return;
-    el.setAttribute("role", "button");
-    el.setAttribute("tabindex", "0");
-    el.setAttribute("aria-label", ariaLabel);
-
-    if (!el.dataset.a11yBound) {
-      el.dataset.a11yBound = "true";
-      el.addEventListener("focus", () => {
-        ensureMarkerUnobscured(hitMarker);
-      });
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          state.lastTriggerEl = el;
-          state.shouldFocusPopup = true;
-          hitMarker.openPopup();
-          announce(`Opened details for ${ariaLabel}`);
-        }
-      });
+  function clearKeyboardMarkerFocus() {
+    state.keyboardFocusIndex = -1;
+    state.keyboardFocusFacilityId = null;
+    if (state.map && state.keyboardFocusRing && state.map.hasLayer(state.keyboardFocusRing)) {
+      state.map.removeLayer(state.keyboardFocusRing);
     }
   }
 
-  function reapplyAllMarkerA11y() {
-    for (const entry of state.markerMap.values()) {
-      applyMarkerA11y(entry.hitMarker, entry.facility, entry.ariaLabel);
+  function showKeyboardMarkerFocus(facility) {
+    const entry = state.markerMap.get(facility);
+    if (!entry || !state.map || !state.keyboardFocusRing) {
+      clearKeyboardMarkerFocus();
+      return;
     }
+    const latLng = [facility.latitude, facility.longitude];
+    const visualRadius = computeRadius(facility.population);
+    state.keyboardFocusRing.setLatLng(latLng);
+    state.keyboardFocusRing.setRadius(Math.max(HIT_TARGET_RADIUS, visualRadius) + 3);
+    if (!state.map.hasLayer(state.keyboardFocusRing)) {
+      state.keyboardFocusRing.addTo(state.map);
+    }
+    state.keyboardFocusRing.bringToFront();
+    if (!state.map.getBounds().contains(latLng)) {
+      state.map.panTo(latLng, { animate: false });
+    }
+    announce(
+      `${entry.ariaLabel} (${state.keyboardFocusIndex + 1} of ${state.filtered.length}). Press Enter or Space for details.`
+    );
   }
 
   function buildFacilityIndex(facilities) {
     if (state.map) {
       state.map.closePopup();
     }
+    clearKeyboardMarkerFocus();
     state.highStressLayer.clearLayers();
     state.standardLayer.clearLayers();
     state.markerMap.clear();
@@ -1298,9 +1364,8 @@
         }).addTo(targetLayer);
       }
 
-      // 3. Transparent >= 24x24px SVG interactive hit-target ring (WCAG 2.5.8, 2.1.1, 4.1.2)
+      // 3. Transparent >= 24x24px Canvas interactive hit-target ring (WCAG 2.5.8)
       const hitMarker = L.circleMarker([facility.latitude, facility.longitude], {
-        renderer: state.hitSvgRenderer,
         radius: Math.max(HIT_TARGET_RADIUS, visualRadius),
         color: "#000000",
         weight: 1,
@@ -1339,10 +1404,6 @@
       });
       hitMarker.bindPopup(() => buildPopupHtml(facility), POPUP_OPTIONS);
 
-      hitMarker.on("add", () => {
-        applyMarkerA11y(hitMarker, facility, ariaLabel);
-      });
-
       hitMarker.on("click", () => {
         selectFacility(facility.id, {
           panMap: false,
@@ -1353,7 +1414,6 @@
       });
 
       hitMarker.addTo(targetLayer);
-      applyMarkerA11y(hitMarker, facility, ariaLabel);
 
       state.markerById.set(facility.id, hitMarker);
       state.markerMap.set(facility, {
@@ -1390,7 +1450,6 @@
           entry.layerGroup.addLayer(entry.outerRing);
         }
         entry.layerGroup.addLayer(entry.hitMarker);
-        applyMarkerA11y(entry.hitMarker, entry.facility, entry.ariaLabel);
       } else if (!shouldShow && isPresent) {
         if (entry.hitMarker.isPopupOpen && entry.hitMarker.isPopupOpen()) {
           entry.hitMarker.closePopup();
@@ -2197,7 +2256,7 @@
       stateSelect.value = stateName;
     }
     setDrawerView("facilities", true, true);
-    applyFilters();
+    flushSearchFilter();
     announce(
       `Filtered to ${formatTitleCase(stateName)} (${formatNumber(state.filtered.length)} facilities)`
     );
@@ -2318,6 +2377,34 @@
     if (drawerExportBtn) drawerExportBtn.setAttribute("aria-expanded", "false");
   }
 
+  let searchDebounceTimer = null;
+
+  function scheduleSearchFilter(options = {}) {
+    const includeAutocomplete = Boolean(options.includeAutocomplete);
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+    }
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      applyFilters();
+      if (includeAutocomplete) {
+        renderAutocomplete(state.filters.query);
+      }
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  function flushSearchFilter(options = {}) {
+    const includeAutocomplete = Boolean(options.includeAutocomplete);
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    applyFilters();
+    if (includeAutocomplete) {
+      renderAutocomplete(state.filters.query);
+    }
+  }
+
   function applyFilters({ syncUrl = true } = {}) {
     const query = state.filters.query.trim().toLowerCase();
     const {
@@ -2366,6 +2453,16 @@
     }
 
     state.filtered = filtered;
+    if (filtered.length === 0) {
+      clearKeyboardMarkerFocus();
+    } else if (state.keyboardFocusFacilityId !== null) {
+      const nextIdx = filtered.findIndex((f) => f.id === state.keyboardFocusFacilityId);
+      if (nextIdx >= 0) {
+        state.keyboardFocusIndex = nextIdx;
+      } else {
+        clearKeyboardMarkerFocus();
+      }
+    }
     state.filteredMetrics = computeAggregateMetrics(filtered);
     state.stateRollups = computeStateRollups(filtered, state.nationalBaseline);
 
@@ -2467,8 +2564,12 @@
     if (!entry || !state.map) return;
 
     const searchInput = document.getElementById("search-input");
+    const dirSearchInput = document.getElementById("facility-search");
     if (searchInput) {
       searchInput.value = entry.facility.name;
+    }
+    if (dirSearchInput) {
+      dirSearchInput.value = entry.facility.name;
     }
     state.filters.query = entry.facility.name;
     if (
@@ -2480,7 +2581,7 @@
       if (verificationSelect) verificationSelect.value = "all";
     }
     closeAutocomplete();
-    applyFilters();
+    flushSearchFilter();
 
     // Ensure the selected facility's marker & layer group are visible on the map
     if (!state.map.hasLayer(entry.layerGroup)) {
@@ -2492,7 +2593,6 @@
         entry.layerGroup.addLayer(entry.outerRing);
       }
       entry.layerGroup.addLayer(entry.hitMarker);
-      applyMarkerA11y(entry.hitMarker, entry.facility, entry.ariaLabel);
     }
 
     const targetLatLng = L.latLng(entry.facility.latitude, entry.facility.longitude);
@@ -2927,7 +3027,7 @@
       if (programsSelect) programsSelect.value = "all";
       if (preaSelect) preaSelect.value = "0";
       closeAutocomplete();
-      applyFilters();
+      flushSearchFilter();
     }
 
     if (searchInput) {
@@ -2935,6 +3035,14 @@
         state.filters.query = e.target.value;
         applyFilters();
         renderAutocomplete(e.target.value);
+        if (dirSearchInput && dirSearchInput.value !== e.target.value) {
+          dirSearchInput.value = e.target.value;
+        }
+        if (e.target.value === "") {
+          flushSearchFilter({ includeAutocomplete: true });
+        } else {
+          scheduleSearchFilter({ includeAutocomplete: true });
+        }
       });
 
       searchInput.addEventListener("focus", (e) => {
@@ -2944,6 +3052,19 @@
       });
 
       searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (searchDebounceTimer !== null || !state.autocompleteResults.length) {
+            flushSearchFilter({ includeAutocomplete: true });
+            return;
+          }
+          const idx = state.autocompleteActiveIndex >= 0 ? state.autocompleteActiveIndex : 0;
+          const chosen = state.autocompleteResults[idx];
+          if (chosen) {
+            selectAutocompleteFacility(chosen);
+          }
+          return;
+        }
         if (!state.autocompleteResults.length) {
           if (e.key === "Escape") {
             closeAutocomplete();
@@ -2961,16 +3082,31 @@
             (state.autocompleteActiveIndex - 1 + state.autocompleteResults.length) %
             state.autocompleteResults.length;
           updateAutocompleteHighlight();
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          const idx = state.autocompleteActiveIndex >= 0 ? state.autocompleteActiveIndex : 0;
-          const chosen = state.autocompleteResults[idx];
-          if (chosen) {
-            selectAutocompleteFacility(chosen);
-          }
         } else if (e.key === "Escape") {
           e.preventDefault();
           closeAutocomplete();
+        }
+      });
+    }
+
+    if (dirSearchInput) {
+      dirSearchInput.addEventListener("input", (e) => {
+        state.filters.query = e.target.value;
+        if (searchInput && searchInput.value !== e.target.value) {
+          searchInput.value = e.target.value;
+        }
+        closeAutocomplete();
+        if (e.target.value === "") {
+          flushSearchFilter();
+        } else {
+          scheduleSearchFilter();
+        }
+      });
+
+      dirSearchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          flushSearchFilter();
         }
       });
     }
@@ -2996,7 +3132,7 @@
     if (verificationSelect) {
       verificationSelect.addEventListener("change", (e) => {
         state.filters.verification = e.target.value;
-        applyFilters();
+        flushSearchFilter();
         syncUrlState();
       });
     }
@@ -3004,7 +3140,7 @@
     if (stateSelect) {
       stateSelect.addEventListener("change", (e) => {
         state.filters.state = e.target.value;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
@@ -3012,41 +3148,55 @@
       tierSelect.addEventListener("change", (e) => {
         state.filters.tier = e.target.value;
         applyFilters();
+        if (dirRiskSelect && dirRiskSelect.value !== e.target.value) {
+          dirRiskSelect.value = e.target.value;
+        }
+        flushSearchFilter();
+      });
+    }
+
+    if (dirRiskSelect) {
+      dirRiskSelect.addEventListener("change", (e) => {
+        state.filters.tier = e.target.value;
+        if (tierSelect && tierSelect.value !== e.target.value) {
+          tierSelect.value = e.target.value;
+        }
+        flushSearchFilter();
       });
     }
 
     if (jurSelect) {
       jurSelect.addEventListener("change", (e) => {
         state.filters.jurisdiction = e.target.value;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
     if (psychSelect) {
       psychSelect.addEventListener("change", (e) => {
         state.filters.psych = e.target.value;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
     if (occupancySelect) {
       occupancySelect.addEventListener("change", (e) => {
         state.filters.minOccupancy = Number(e.target.value) || 0;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
     if (programsSelect) {
       programsSelect.addEventListener("change", (e) => {
         state.filters.programs = e.target.value;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
     if (preaSelect) {
       preaSelect.addEventListener("change", (e) => {
         state.filters.minPrea = Number(e.target.value) || 0;
-        applyFilters();
+        flushSearchFilter();
       });
     }
 
