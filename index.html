@@ -146,6 +146,39 @@
             </details>
           </section>
 
+          <!-- Live KPI Benchmark Strip (Mapped BJS CSFCF Facilities) -->
+          <section id="kpi-benchmark-strip" class="kpi-benchmark-card" aria-label="Mapped facility benchmark metrics">
+            <div class="kpi-benchmark-header">
+              <h2 class="kpi-benchmark-title">Mapped Facility Benchmark</h2>
+              <span id="kpi-scope-badge" class="kpi-scope-badge">National Baseline</span>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-tile">
+                <span class="kpi-label">Facilities</span>
+                <span id="kpi-facilities-val" class="kpi-value tabular-nums">—</span>
+                <span id="kpi-facilities-sub" class="kpi-sub tabular-nums">Loading…</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">Total Inmates</span>
+                <span id="kpi-inmates-val" class="kpi-value tabular-nums">—</span>
+                <span id="kpi-inmates-sub" class="kpi-sub tabular-nums">Loading…</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">PREA / 100 Inmates</span>
+                <span id="kpi-prea-rate-val" class="kpi-value tabular-nums">—</span>
+                <span id="kpi-prea-rate-delta" class="kpi-sub tabular-nums">Nat'l baseline</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">Wtd Occ. &middot; High Stress</span>
+                <span id="kpi-occ-val" class="kpi-value tabular-nums">—</span>
+                <span id="kpi-high-stress-sub" class="kpi-sub tabular-nums">Loading…</span>
+              </div>
+            </div>
+            <p class="kpi-scope-note">
+              Population-weighted aggregates of mapped BJS CSFCF facilities (not total state resident incarceration rates).
+            </p>
+          </section>
+
           <!-- Synced Keyboard Facility Directory -->
           <section id="facility-directory" class="directory-card" aria-label="Facility Directory">
             <div class="directory-header">
@@ -420,19 +453,50 @@
       <!-- Collapsible Bottom Facility Data Drawer -->
       <section id="facility-drawer" class="facility-drawer" aria-label="Mapped facilities data table">
         <div class="facility-drawer-toolbar">
-          <button
-            type="button"
-            id="facility-drawer-toggle-btn"
-            class="facility-drawer-toggle-btn"
-            aria-expanded="true"
-            aria-controls="facility-drawer-body"
-          >
-            <svg class="facility-drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-            <span id="drawer-row-count" class="tabular-nums">Loading facilities…</span>
-            <span id="drawer-compare-badge" class="drawer-count-pill is-hidden"></span>
-          </button>
+          <div class="facility-drawer-leading">
+            <button
+              type="button"
+              id="facility-drawer-toggle-btn"
+              class="facility-drawer-toggle-btn"
+              aria-expanded="true"
+              aria-controls="facility-drawer-body"
+            >
+              <svg class="facility-drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+              <span id="drawer-row-count" class="tabular-nums">Loading facilities…</span>
+              <span id="drawer-compare-badge" class="drawer-count-pill is-hidden"></span>
+            </button>
+
+            <div class="drawer-view-tabs" role="tablist" aria-label="Data table view">
+              <button
+                type="button"
+                id="view-facilities-btn"
+                class="drawer-tab-btn is-active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="facility-table-wrap"
+                data-drawer-view="facilities"
+              >
+                Facilities
+              </button>
+              <button
+                type="button"
+                id="view-states-btn"
+                class="drawer-tab-btn"
+                role="tab"
+                aria-selected="false"
+                aria-controls="state-table-wrap"
+                data-drawer-view="states"
+              >
+                By State
+              </button>
+            </div>
+
+            <span id="drawer-kpi-summary" class="drawer-kpi-summary tabular-nums" aria-live="polite">
+              Loading metrics…
+            </span>
+          </div>
 
           <div class="facility-drawer-actions">
             <button type="button" id="toolbar-copy-link-btn" class="drawer-btn" title="Copy shareable link to current view">
@@ -472,6 +536,10 @@
                   <span>Export Compared Only</span>
                   <span id="export-compared-count" class="export-menu-meta tabular-nums">0 rows</span>
                 </button>
+                <button type="button" id="export-state-summary-csv-btn" class="export-menu-item" role="menuitem">
+                  <span>Export State Summary</span>
+                  <span id="export-state-count" class="export-menu-meta tabular-nums">46 states</span>
+                </button>
               </div>
             </div>
           </div>
@@ -499,7 +567,7 @@
           </div>
 
           <!-- Sortable Facilities Table -->
-          <div class="drawer-table-wrap">
+          <div id="facility-table-wrap" class="drawer-table-wrap" role="tabpanel" aria-labelledby="view-facilities-btn">
             <table class="facility-table" id="facility-table">
               <caption class="sr-only">Verified U.S. correctional facilities</caption>
               <thead>
@@ -515,10 +583,35 @@
                   <th scope="col" class="sortable num" data-sort="active_programs"><button type="button" class="sort-btn" data-sort="active_programs">Prog.<span class="sort-arrow" aria-hidden="true"></span></button></th>
                   <th scope="col" class="sortable num" data-sort="max_custody"><button type="button" class="sort-btn" data-sort="max_custody">Max Cust<span class="sort-arrow" aria-hidden="true"></span></button></th>
                   <th scope="col" class="sortable num" data-sort="prea_incidents"><button type="button" class="sort-btn" data-sort="prea_incidents">PREA<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                  <th scope="col" class="sortable num" data-sort="prea_rate"><button type="button" class="sort-btn" data-sort="prea_rate" title="PREA incidents per 100 inmates">PREA/100<span class="sort-arrow" aria-hidden="true"></span></button></th>
                   <th scope="col" class="col-action">Link</th>
                 </tr>
               </thead>
               <tbody id="facility-tbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Sortable State Rollup Table -->
+          <div id="state-table-wrap" class="drawer-table-wrap is-hidden" role="tabpanel" aria-labelledby="view-states-btn" hidden>
+            <div class="state-scope-banner">
+              <span>Aggregates of mapped BJS CSFCF facilities by state (not total state resident incarceration rates). Select a state to filter facilities.</span>
+              <span id="state-baseline-note" class="tabular-nums">Nat'l baseline: 1.24 / 100 inmates</span>
+            </div>
+            <table class="facility-table state-table" id="state-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-state-sort="state" tabindex="0">State<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="facilityCount" tabindex="0">Facilities<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="totalPopulation" tabindex="0">Inmates<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="weightedOccupancy" tabindex="0" title="Population-weighted occupancy rate">Wtd Occ.<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="highStressShare" tabindex="0" title="Share of mapped facilities in High Stress tier">High Stress<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="totalPrea" tabindex="0">PREA<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="preaRate" tabindex="0" title="Population-weighted PREA incidents per 100 inmates">PREA/100<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="sortable num" data-state-sort="rateDelta" tabindex="0" title="Difference vs national baseline PREA rate per 100 inmates">vs Nat'l<span class="sort-arrow" aria-hidden="true"></span></th>
+                  <th class="col-action">Filter</th>
+                </tr>
+              </thead>
+              <tbody id="state-tbody"></tbody>
             </table>
           </div>
         </div>
