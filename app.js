@@ -3035,9 +3035,6 @@
         state.filters.query = e.target.value;
         applyFilters();
         renderAutocomplete(e.target.value);
-        if (dirSearchInput && dirSearchInput.value !== e.target.value) {
-          dirSearchInput.value = e.target.value;
-        }
         if (e.target.value === "") {
           flushSearchFilter({ includeAutocomplete: true });
         } else {
@@ -3089,28 +3086,6 @@
       });
     }
 
-    if (dirSearchInput) {
-      dirSearchInput.addEventListener("input", (e) => {
-        state.filters.query = e.target.value;
-        if (searchInput && searchInput.value !== e.target.value) {
-          searchInput.value = e.target.value;
-        }
-        closeAutocomplete();
-        if (e.target.value === "") {
-          flushSearchFilter();
-        } else {
-          scheduleSearchFilter();
-        }
-      });
-
-      dirSearchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          flushSearchFilter();
-        }
-      });
-    }
-
     if (autocompleteList) {
       autocompleteList.addEventListener("click", (e) => {
         const item = e.target.closest(".autocomplete-item");
@@ -3147,20 +3122,6 @@
     if (tierSelect) {
       tierSelect.addEventListener("change", (e) => {
         state.filters.tier = e.target.value;
-        applyFilters();
-        if (dirRiskSelect && dirRiskSelect.value !== e.target.value) {
-          dirRiskSelect.value = e.target.value;
-        }
-        flushSearchFilter();
-      });
-    }
-
-    if (dirRiskSelect) {
-      dirRiskSelect.addEventListener("change", (e) => {
-        state.filters.tier = e.target.value;
-        if (tierSelect && tierSelect.value !== e.target.value) {
-          tierSelect.value = e.target.value;
-        }
         flushSearchFilter();
       });
     }
@@ -3672,14 +3633,18 @@
   }
 
   async function bootstrap() {
-    initMap();
-    wireControls();
-
     try {
-      const [facilitiesRes, manifestRes] = await Promise.all([
+      const dataPromise = Promise.all([
         fetch(FACILITIES_URL),
         fetch(MANIFEST_URL),
       ]);
+      // Prevent unhandled rejection if synchronous setup throws before awaiting dataPromise.
+      dataPromise.catch(() => {});
+
+      initMap();
+      wireControls();
+
+      const [facilitiesRes, manifestRes] = await dataPromise;
 
       if (!facilitiesRes.ok) {
         throw new Error(`Failed to load ${FACILITIES_URL} (${facilitiesRes.status})`);
@@ -3739,5 +3704,9 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", bootstrap);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+  } else {
+    bootstrap();
+  }
 })();
