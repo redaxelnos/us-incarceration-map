@@ -49,3 +49,6 @@ jobs:
 
       - name: Check app.js syntax
         run: node --check app.js
+
+      - name: Verify workflow actions are pinned to commit SHAs
+        run: python3 -m unittest discover -s tests -p "test_workflow_security.py" -v
