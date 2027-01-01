@@ -60,22 +60,19 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
                 args=["--no-sandbox", "--disable-dev-shm-usage"],
             )
 
-            # 1. Desktop open drawer: bounded DOM, single-pass startup, SVG sprite
+            # 1. Desktop open drawer (?drawer=open): bounded DOM, single-pass startup, SVG sprite
             context = browser.new_context(viewport={"width": 1440, "height": 900})
             page = context.new_page()
             _setup_routes(page, port)
-            page.goto(base_url, wait_until="domcontentloaded")
+            page.goto(f"{base_url}?drawer=open", wait_until="domcontentloaded")
             _wait_ready(page)
 
             initial = page.evaluate("""() => {
                 const app = window.__US_INCARCERATION_APP__;
                 const tbody = document.getElementById('facility-tbody');
-                const dirList = document.getElementById('facility-directory-list');
                 return {
                     tbodyNodes: tbody.querySelectorAll('*').length,
-                    dirNodes: dirList.querySelectorAll('*').length,
                     metrics: app.getMetrics(),
-                    dirStatus: document.getElementById('directory-status').textContent.trim(),
                     rowCount: document.getElementById('drawer-row-count').textContent.trim(),
                     exportCount: document.getElementById('export-all-count').textContent.trim(),
                     hasSymbol: Boolean(document.querySelector('svg.svg-sprite symbol#icon-link')),
@@ -83,17 +80,12 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
                     rowCountMounted: tbody.querySelectorAll('tr[data-id]').length,
                 };
             }""")
-            combined = initial["tbodyNodes"] + initial["dirNodes"]
-            assert combined < MAX_COMBINED_NODES, (
-                f"Combined DOM nodes {combined} >= {MAX_COMBINED_NODES}"
+            assert initial["tbodyNodes"] < MAX_COMBINED_NODES, (
+                f"Table DOM nodes {initial['tbodyNodes']} >= {MAX_COMBINED_NODES}"
             )
             assert initial["metrics"]["renderTableCount"] == 1, (
                 f"Expected 1 renderTable call on open startup, got "
                 f"{initial['metrics']['renderTableCount']}"
-            )
-            assert (
-                initial["dirStatus"]
-                == f"Showing {EXPECTED_VERIFIED} of {EXPECTED_FACILITIES} facilities"
             )
             assert (
                 initial["rowCount"]
@@ -109,22 +101,14 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
                 sel.value = 'all';
                 sel.dispatchEvent(new Event('change', { bubbles: true }));
                 const tbody = document.getElementById('facility-tbody');
-                const dirList = document.getElementById('facility-directory-list');
                 return {
                     tbodyNodes: tbody.querySelectorAll('*').length,
-                    dirNodes: dirList.querySelectorAll('*').length,
-                    dirStatus: document.getElementById('directory-status').textContent.trim(),
                     rowCount: document.getElementById('drawer-row-count').textContent.trim(),
                     exportCount: document.getElementById('export-all-count').textContent.trim(),
                 };
             }""")
-            combined_all = all_mode["tbodyNodes"] + all_mode["dirNodes"]
-            assert combined_all < MAX_COMBINED_NODES, (
-                f"Combined DOM nodes in 'all' mode {combined_all} >= {MAX_COMBINED_NODES}"
-            )
-            assert (
-                all_mode["dirStatus"]
-                == f"Showing {EXPECTED_FACILITIES} of {EXPECTED_FACILITIES} facilities"
+            assert all_mode["tbodyNodes"] < MAX_COMBINED_NODES, (
+                f"Table DOM nodes in 'all' mode {all_mode['tbodyNodes']} >= {MAX_COMBINED_NODES}"
             )
             assert all_mode["rowCount"] == (
                 f"{EXPECTED_FACILITIES} Mapped Facilities "
@@ -210,19 +194,15 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
             assert not clear_check["anyCheckedOrDisabled"]
             assert clear_check["compareLen"] == 0
 
-            # 3. Scroll table and directory all the way to the bottom (498th item)
+            # 3. Scroll table all the way to the bottom (498th item)
             bottom_check = page.evaluate("""() => {
                 const app = window.__US_INCARCERATION_APP__;
                 const st = app.getState();
                 const lastTableId = st.sortedFiltered[st.sortedFiltered.length - 1].id;
-                const lastDirId = st.directoryFacilities[st.directoryFacilities.length - 1].id;
 
                 const wrap = document.querySelector('.drawer-table-wrap');
-                const dirList = document.getElementById('facility-directory-list');
                 wrap.scrollTop = wrap.scrollHeight;
                 wrap.dispatchEvent(new Event('scroll'));
-                dirList.scrollTop = dirList.scrollHeight;
-                dirList.dispatchEvent(new Event('scroll'));
 
                 return new Promise((resolve) => {
                     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -230,30 +210,17 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
                         const lastRowMounted = Boolean(
                             tbody.querySelector(`tr[data-id="${CSS.escape(lastTableId)}"]`)
                         );
-                        const lastDirBtn = dirList.querySelector(
-                            `button.directory-item[data-id="${CSS.escape(lastDirId)}"]`
-                        );
-                        const combinedAtBottom =
-                            tbody.querySelectorAll('*').length +
-                            dirList.querySelectorAll('*').length;
-                        if (lastDirBtn) lastDirBtn.click();
-                        const popupOpen = Boolean(document.querySelector('.leaflet-popup'));
+                        const tbodyAtBottom = tbody.querySelectorAll('*').length;
                         resolve({
                             lastRowMounted,
-                            lastDirMounted: Boolean(lastDirBtn),
-                            combinedAtBottom,
-                            popupOpen,
+                            tbodyAtBottom,
                             lastTableId,
                         });
                     }));
                 });
             }""")
             assert bottom_check["lastRowMounted"], "Last table row (498th) not reachable at bottom"
-            assert bottom_check["lastDirMounted"], (
-                "Last directory item (498th) not reachable at bottom"
-            )
-            assert bottom_check["combinedAtBottom"] < MAX_COMBINED_NODES
-            assert bottom_check["popupOpen"], "Delegated directory click did not open map popup"
+            assert bottom_check["tbodyAtBottom"] < MAX_COMBINED_NODES
             last_table_id = bottom_check["lastTableId"]
 
             # 4. Sort header + CSV generation against full 498 dataset
@@ -275,11 +242,14 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
             assert sort_csv_check["csvRowCount"] == EXPECTED_FACILITIES
             context.close()
 
-            # 5. Deep link (?facility=<last_table_id>) scrolls to and highlights off-screen row
+            # 5. Deep link (?facility=<last_table_id>&drawer=open) scrolls to and highlights off-screen row
             deep_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             deep_page = deep_ctx.new_page()
             _setup_routes(deep_page, port)
-            deep_page.goto(f"{base_url}?facility={last_table_id}", wait_until="domcontentloaded")
+            deep_page.goto(
+                f"{base_url}?facility={last_table_id}&drawer=open",
+                wait_until="domcontentloaded",
+            )
             _wait_ready(deep_page)
             deep_page.wait_for_timeout(200)
             deep_check = deep_page.evaluate(
@@ -299,11 +269,11 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
             assert deep_check["hasActiveRow"], "Deep link did not mount & highlight tr.active-row"
             deep_ctx.close()
 
-            # 6. Collapsed drawer (?drawer=closed): 0 renderTable calls until opened
+            # 6. Default collapsed drawer on desktop: 0 renderTable calls until opened
             closed_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             closed_page = closed_ctx.new_page()
             _setup_routes(closed_page, port)
-            closed_page.goto(f"{base_url}?drawer=closed", wait_until="domcontentloaded")
+            closed_page.goto(base_url, wait_until="domcontentloaded")
             _wait_ready(closed_page)
             closed_check = closed_page.evaluate("""() => {
                 const app = window.__US_INCARCERATION_APP__;
@@ -351,10 +321,10 @@ def run_regression_suite(screenshot_dir: Path | None = None) -> None:
 
     print(
         f"PASS: virtualization regression suite verified — "
-        f"combined DOM nodes={combined} (<{MAX_COMBINED_NODES}), "
+        f"table DOM nodes={initial['tbodyNodes']} (<{MAX_COMBINED_NODES}), "
         f"single-pass startup (open=1, closed=0, mobile=0), "
         f"incremental checkbox sync & scroll preservation, "
-        f"delegated directory clicks, full 498-row scroll & deep-link highlighting."
+        f"full 498-row scroll & deep-link highlighting."
     )
 
 

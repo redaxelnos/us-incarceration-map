@@ -78,8 +78,9 @@ class UrlStatePersistenceTest(unittest.TestCase):
             page.goto(self.base_url, wait_until="domcontentloaded")
             self._wait_for_app_ready(page)
 
-            # Set all 8 filters via UI controls.
+            # Set all 8 filters via UI controls (expand the collapsible filter popover first).
             page.fill("#search-input", "correctional")
+            page.click("#toggle-filters-btn")
             page.select_option("#filter-state", "CALIFORNIA")
             page.select_option("#filter-tier", "high_stress")
             page.select_option("#filter-jurisdiction", "STATE")
@@ -149,10 +150,8 @@ class UrlStatePersistenceTest(unittest.TestCase):
                         zoom: app.map.getZoom(),
                         inputs: {
                             search: document.getElementById('search-input').value,
-                            dirSearch: document.getElementById('facility-search').value,
                             state: document.getElementById('filter-state').value,
                             tier: document.getElementById('filter-tier').value,
-                            dirRisk: document.getElementById('risk-filter').value,
                             jurisdiction: document.getElementById('filter-jurisdiction').value,
                             psych: document.getElementById('filter-psych').value,
                             occupancy: document.getElementById('filter-occupancy').value,
@@ -174,10 +173,8 @@ class UrlStatePersistenceTest(unittest.TestCase):
             self.assertEqual(restored["filteredCount"], expected_count)
 
             self.assertEqual(restored["inputs"]["search"], "correctional")
-            self.assertEqual(restored["inputs"]["dirSearch"], "correctional")
             self.assertEqual(restored["inputs"]["state"], "CALIFORNIA")
             self.assertEqual(restored["inputs"]["tier"], "high_stress")
-            self.assertEqual(restored["inputs"]["dirRisk"], "high_stress")
             self.assertEqual(restored["inputs"]["jurisdiction"], "STATE")
             self.assertEqual(restored["inputs"]["psych"], "yes")
             self.assertEqual(restored["inputs"]["occupancy"], "100")
@@ -221,7 +218,7 @@ class UrlStatePersistenceTest(unittest.TestCase):
             self.assertIn("zoom", qs_after_filter_reset)
 
             # Click reset map view control and verify viewport params are omitted.
-            page.click(".leaflet-control-reset-btn")
+            page.click('#map-pan-toolbar button[aria-label="Reset map view"]')
             page.wait_for_function("() => !window.location.search.includes('zoom=')")
             qs_after_map_reset = parse_qs(urlparse(page.url).query)
             self.assertNotIn("lat", qs_after_map_reset)
