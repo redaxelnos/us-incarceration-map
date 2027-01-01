@@ -16,8 +16,7 @@ jobs:
   check-provenance:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -37,9 +36,19 @@ jobs:
       - name: Verify map integrity and payload budgets
         run: python3 verify_map.py
 
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.DATA_REFRESH_APP_ID }}
+          private-key: ${{ secrets.DATA_REFRESH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open Pull Request for manifest provenance updates
         uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
+          token: ${{ steps.app-token.outputs.token }}
           add-paths: data/data_manifest.json
           commit-message: "chore(data): update BJS/PREA provenance verification metadata"
           branch: "automated/data-refresh"
