@@ -1,0 +1,14 @@
+{
+  "description": "Interactive Canvas-accelerated Leaflet spatial and statistical analytics map of 498 U.S. correctional facilities integrating BJS CSFCF and PREA records.",
+  "topics": [
+    "javascript",
+    "leaflet",
+    "criminal-justice",
+    "data-visualization",
+    "geospatial",
+    "public-policy"
+  ],
+  "homepage_url": "https://redaxelnos.github.io/us-incarceration-map/",
+  "entrypoint": "index.html",
+  "live_demo_status": "live"
+}
