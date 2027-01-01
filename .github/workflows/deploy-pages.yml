@@ -19,16 +19,35 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pages: read
       id-token: write
       attestations: write
     steps:
+      - name: Verify GitHub Pages workflow mode
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! build_type="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type)"; then
+            echo "::error::Failed to query GitHub Pages build_type for ${GITHUB_REPOSITORY}. Ensure GITHUB_TOKEN has 'pages: read' permission and GitHub Pages is enabled." >&2
+            exit 1
+          fi
+          if [[ "${build_type}" != "workflow" ]]; then
+            echo "::error::GitHub Pages build_type is '${build_type:-<empty>}', expected 'workflow'. Legacy branch publishing must be disabled before deploying." >&2
+            echo "Remediation (run with repository admin permissions):" >&2
+            echo "  gh api -X PUT repos/${GITHUB_REPOSITORY}/pages -f build_type=workflow" >&2
+            exit 1
+          fi
+          echo "Verified GitHub Pages build_type is 'workflow'."
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
       - name: Validate facility dataset and manifest
         run: python3 scripts/validate_data.py

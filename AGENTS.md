@@ -59,8 +59,15 @@ ruff format .
 
 - GitHub Pages deploys through `.github/workflows/deploy-pages.yml` using GitHub Actions (`build_type: "workflow"`).
 - Only the validated, checksummed, and provenance-attested static assets staged in `_site/` (`index.html`, `styles.css`, `app.js`, `data/`, and `.nojekyll`) are published; `AGENTS.md` (along with `verify_map.py` and `scripts/`) stays excluded from `_site/`.
+- A pre-deploy guard in `.github/workflows/deploy-pages.yml` queries the GitHub Pages API before staging or uploading artifacts and fails fast if `build_type` is not `"workflow"` (or if the API check fails).
 - Verify the active GitHub Pages build type with the read-only command:
 
 ```bash
 gh api repos/redaxelnos/us-incarceration-map/pages --jq .build_type
+```
+
+- If GitHub Pages is still set to `"legacy"` (or is ever reverted), switch it to `"workflow"` mode with repository admin permissions:
+
+```bash
+gh api -X PUT repos/redaxelnos/us-incarceration-map/pages -f build_type=workflow
 ```
