@@ -13,7 +13,7 @@
   const MAX_COMPARE = 4;
   const SEARCH_DEBOUNCE_MS = 150;
 
-  const VALID_TIERS = new Set(["high_stress", "standard"]);
+  const VALID_TIERS = new Set(["high_stress", "standard", "unmatched"]);
   const VALID_JURISDICTIONS = new Set(["STATE", "FEDERAL", "COUNTY"]);
   const VALID_PSYCH = new Set(["yes", "no"]);
   const VALID_MIN_OCCUPANCY = new Set([75, 90, 100, 125, 150]);
@@ -112,6 +112,7 @@
     map: null,
     highStressLayer: null,
     standardLayer: null,
+    unmatchedLayer: null,
     layerControl: null,
     markerMap: new Map(),
     lastTriggerEl: null,
@@ -147,7 +148,7 @@
     isRestoringUrl: true,
     filters: {
       query: "",
-      verification: "verified",
+      verification: "all",
       state: "all",
       tier: "all",
       jurisdiction: "all",
@@ -1000,6 +1001,10 @@
     return Boolean(facility && facility.metrics_status === "unverified_duplicate_join");
   }
 
+  function isUnmatchedFacility(facility) {
+    return Boolean(facility && facility.metrics_status === "unmatched");
+  }
+
   function enrichFacilities(rawFacilities) {
     const seenIds = new Set();
     const groupSizes = new Map();
@@ -1030,9 +1035,11 @@
       }
       seenIds.add(id);
 
-      const population = Number(raw.population) || 0;
-      const preaIncidents = Number(raw.prea_incidents) || 0;
-      const prea_rate = population > 0 ? (preaIncidents / population) * 100 : 0;
+      const unmatched = isUnmatchedFacility(raw);
+      const population = unmatched ? null : Number(raw.population) || 0;
+      const preaIncidents = unmatched ? null : Number(raw.prea_incidents) || 0;
+      const prea_rate =
+        !unmatched && population > 0 ? (preaIncidents / population) * 100 : null;
 
       const gid = raw.collision_group_id || null;
       const collisionGroupSize = gid ? groupSizes.get(gid) || 1 : 1;
@@ -1047,18 +1054,24 @@
       const stateAbbrEsc = escapeHtml(stateAbbr);
       const jurisdictionEsc = escapeHtml(raw.jurisdiction);
       const jurisdictionTitleEsc = escapeHtml(formatTitleCase(raw.jurisdiction));
-      const populationFmt = formatNumber(raw.population);
-      const occupancyFmt = `${formatFixed1(raw.occupancy)}%`;
-      const staffRatioFmt = formatFixed1(raw.staff_ratio);
-      const activeProgramsFmt = formatNumber(raw.active_programs);
-      const maxCustodyFmt = `${formatFixed1(raw.max_custody)}%`;
-      const preaIncidentsFmt = formatNumber(raw.prea_incidents);
-      const preaRateFmt = formatFixed2(prea_rate);
-      const psychText = raw.psychiatric_unit ? "Yes" : "No";
-      const psychClass = raw.psychiatric_unit ? " cell-psych-yes" : " cell-muted";
-      const preaClass = raw.prea_incidents >= 12 ? " cell-prea-high" : "";
-      const isHighStress = raw.risk_tier === "high_stress";
-      const tableFlagBadgeHtml = flagged
+      const populationFmt = unmatched ? "\u2014" : formatNumber(raw.population);
+      const occupancyFmt = unmatched ? "\u2014" : `${formatFixed1(raw.occupancy)}%`;
+      const staffRatioFmt = unmatched ? "\u2014" : formatFixed1(raw.staff_ratio);
+      const activeProgramsFmt = unmatched ? "\u2014" : formatNumber(raw.active_programs);
+      const maxCustodyFmt = unmatched ? "\u2014" : `${formatFixed1(raw.max_custody)}%`;
+      const preaIncidentsFmt = unmatched ? "\u2014" : formatNumber(raw.prea_incidents);
+      const preaRateFmt = unmatched ? "\u2014" : formatFixed2(prea_rate);
+      const psychText = unmatched ? "\u2014" : raw.psychiatric_unit ? "Yes" : "No";
+      const psychClass = unmatched
+        ? " cell-muted"
+        : raw.psychiatric_unit
+        ? " cell-psych-yes"
+        : " cell-muted";
+      const preaClass = !unmatched && raw.prea_incidents >= 12 ? " cell-prea-high" : "";
+      const isHighStress = !unmatched && raw.risk_tier === "high_stress";
+      const tableFlagBadgeHtml = unmatched
+        ? '<span class="metric-unmatched-badge" title="Metrics unavailable: no verified composite BJS CSFCF/PREA match.">Unavailable</span>'
+        : flagged
         ? `<span class="metric-flag-badge" title="Unverified duplicate metrics: identical values shared across ${formatNumber(collisionGroupSize)} facilities in the source export (${escapeHtml(gid || "")}).">Unverified Duplicate</span>`
         : "";
 
@@ -1071,6 +1084,7 @@
         collisionStateCount,
         collisionCrossState: collisionStateCount > 1,
         isFlagged: flagged,
+        isUnmatched: unmatched,
         idEsc,
         nameTitle,
         nameEsc,
@@ -1104,6 +1118,8 @@
     if (facilityCount === 0) {
       return {
         facilityCount: 0,
+        verifiedCount: 0,
+        unmatchedCount: 0,
         stateCount: 0,
         totalPopulation: 0,
         weightedOccupancy: 0,
@@ -1115,6 +1131,8 @@
     }
 
     const states = new Set();
+    let verifiedCount = 0;
+    let unmatchedCount = 0;
     let totalPopulation = 0;
     let weightedOccSum = 0;
     let highStressCount = 0;
@@ -1123,6 +1141,11 @@
     for (let i = 0; i < facilityCount; i++) {
       const f = list[i];
       if (f.state) states.add(f.state);
+      if (isUnmatchedFacility(f) || f.population === null || f.population === undefined) {
+        unmatchedCount += 1;
+        continue;
+      }
+      verifiedCount += 1;
       const pop = Math.max(0, Number(f.population) || 0);
       const occ = Number(f.occupancy) || 0;
       const prea = Math.max(0, Number(f.prea_incidents) || 0);
@@ -1136,11 +1159,13 @@
 
     return {
       facilityCount,
+      verifiedCount,
+      unmatchedCount,
       stateCount: states.size,
       totalPopulation,
       weightedOccupancy: totalPopulation > 0 ? weightedOccSum / totalPopulation : 0,
       highStressCount,
-      highStressShare: (highStressCount / facilityCount) * 100,
+      highStressShare: verifiedCount > 0 ? (highStressCount / verifiedCount) * 100 : 0,
       totalPrea,
       preaRate: totalPopulation > 0 ? (totalPrea / totalPopulation) * 100 : 0,
     };
@@ -1200,6 +1225,7 @@
   }
 
   function computeRadius(population) {
+    if (population === null || population === undefined) return 5.5;
     return Math.max(4, Math.sqrt(Math.max(0, Number(population) || 0)) * 0.1);
   }
 
@@ -1214,34 +1240,38 @@
     const total = manifest.total_facilities;
     const highCount = manifest.tier_counts.high_stress;
     const standardCount = manifest.tier_counts.standard;
+    const unmatchedTierCount =
+      typeof manifest.tier_counts.unmatched === "number" ? manifest.tier_counts.unmatched : 0;
     const collisionSummary = manifest.metric_collision_summary || {};
     const verifiedCount =
       typeof collisionSummary.verified_facilities === "number"
         ? collisionSummary.verified_facilities
         : total;
-    const flaggedCount =
-      typeof collisionSummary.flagged_facilities === "number"
-        ? collisionSummary.flagged_facilities
-        : 0;
+    const unmatchedCount =
+      typeof collisionSummary.unmatched_facilities === "number"
+        ? collisionSummary.unmatched_facilities
+        : unmatchedTierCount;
 
     const subtitleEl = document.getElementById("manifest-subtitle");
     if (subtitleEl) {
-      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged) \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
+      subtitleEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedCount)} Verified, ${formatNumber(unmatchedCount)} Unavailable) \u00b7 BJS CSFCF & PREA Dataset (v${manifest.dataset_version})`;
     }
 
     const countsEl = document.getElementById("manifest-counts");
     if (countsEl) {
-      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(verifiedCount)} Verified, ${formatNumber(flaggedCount)} Flagged)`;
+      countsEl.textContent = `${formatNumber(total)} Mapped (${formatNumber(verifiedCount)} Verified, ${formatNumber(unmatchedCount)} Unavailable)`;
     }
 
     const verificationSelect = document.getElementById("filter-verification");
     if (verificationSelect) {
       const verifiedOpt = verificationSelect.querySelector('option[value="verified"]');
       const allOpt = verificationSelect.querySelector('option[value="all"]');
-      const flaggedOpt = verificationSelect.querySelector('option[value="flagged"]');
-      if (verifiedOpt) verifiedOpt.textContent = `Metrics: Verified Only (${formatNumber(verifiedCount)})`;
+      const unmatchedOpt = verificationSelect.querySelector('option[value="unmatched"]');
       if (allOpt) allOpt.textContent = `Metrics: All Mapped (${formatNumber(total)})`;
-      if (flaggedOpt) flaggedOpt.textContent = `Metrics: Flagged Duplicates (${formatNumber(flaggedCount)})`;
+      if (verifiedOpt) verifiedOpt.textContent = `Metrics: Verified Only (${formatNumber(verifiedCount)})`;
+      if (unmatchedOpt) {
+        unmatchedOpt.textContent = `Metrics: Metrics Unavailable (${formatNumber(unmatchedCount)})`;
+      }
     }
 
     const legendHighEl = document.getElementById("legend-high-label");
@@ -1254,12 +1284,21 @@
       legendStdEl.textContent = `Standard Facility (Solid Ring, ${formatNumber(standardCount)})`;
     }
 
+    const legendUnmatchedEl = document.getElementById("legend-unmatched-label");
+    if (legendUnmatchedEl) {
+      legendUnmatchedEl.textContent = `Metrics Unavailable (${formatNumber(unmatchedCount)})`;
+    }
+
     const tierSelect = document.getElementById("filter-tier");
     if (tierSelect) {
       const highOpt = tierSelect.querySelector('option[value="high_stress"]');
       const stdOpt = tierSelect.querySelector('option[value="standard"]');
+      const unmatchedOpt = tierSelect.querySelector('option[value="unmatched"]');
       if (highOpt) highOpt.textContent = `High Stress (${formatNumber(highCount)})`;
       if (stdOpt) stdOpt.textContent = `Standard (${formatNumber(standardCount)})`;
+      if (unmatchedOpt) {
+        unmatchedOpt.textContent = `Metrics Unavailable (${formatNumber(unmatchedCount)})`;
+      }
     }
 
     const methodologyEl = document.getElementById("manifest-methodology-body");
@@ -1651,6 +1690,7 @@
 
     const standardLayer = L.featureGroup().addTo(map);
     const highStressLayer = L.featureGroup().addTo(map);
+    const unmatchedLayer = L.featureGroup().addTo(map);
 
     const baseLayers = {
       "Dark Gray (Esri)": darkBasemap,
@@ -1663,6 +1703,8 @@
         highStressLayer,
       '<span class="layer-swatch layer-swatch-standard" aria-hidden="true"></span> Standard Facility (Solid Ring)':
         standardLayer,
+      '<span class="layer-swatch layer-swatch-unmatched" aria-hidden="true"></span> Metrics Unavailable (Unmatched)':
+        unmatchedLayer,
     };
 
     const layerControl = L.control
@@ -1778,10 +1820,21 @@
     state.map = map;
     state.highStressLayer = highStressLayer;
     state.standardLayer = standardLayer;
+    state.unmatchedLayer = unmatchedLayer;
     state.layerControl = layerControl;
   }
 
   function buildTooltipHtml(facility) {
+    if (isUnmatchedFacility(facility)) {
+      return `
+        <div class="tooltip-title">${escapeHtml(facility.name)}</div>
+        <div class="tooltip-meta">
+          ${escapeHtml(facility.state)} &middot; <span class="tooltip-tier-unmatched">Metrics Unavailable</span>
+        </div>
+        <div class="tooltip-meta">No verified composite BJS CSFCF / PREA match</div>
+      `;
+    }
+
     const isHigh = facility.risk_tier === "high_stress";
     const tierLabel = isHigh ? "High Stress" : "Standard";
     const tierClass = isHigh ? "tooltip-tier-high" : "tooltip-tier-standard";
@@ -1800,6 +1853,64 @@
   }
 
   function buildPopupHtml(facility) {
+    if (isUnmatchedFacility(facility)) {
+      return `
+        <div class="facility-popup">
+          <div class="popup-header">
+            <div class="popup-eyebrow is-standard">
+              ${escapeHtml(facility.jurisdiction)} | ${escapeHtml(facility.state)}
+            </div>
+            <h3 class="popup-title">${escapeHtml(facility.name)}</h3>
+            <div class="popup-risk-row">
+              <span class="risk-badge risk-badge-unmatched">Metrics Unavailable</span>
+            </div>
+          </div>
+          <div class="popup-info-banner" role="note">
+            <strong>Metrics withheld (no verified composite match):</strong>
+            This facility could not be uniquely matched on (name, state, jurisdiction) to upstream BJS CSFCF and PREA tables, so cloned values from the legacy export are omitted.
+          </div>
+          <div class="popup-grid">
+            <div class="popup-tile">
+              <div class="popup-tile-label">Population</div>
+              <div class="popup-tile-value tabular-nums">Unavailable</div>
+            </div>
+            <div class="popup-tile">
+              <div class="popup-tile-label">Occupancy</div>
+              <div class="popup-tile-value tabular-nums">Unavailable</div>
+            </div>
+            <div class="popup-tile">
+              <div class="popup-tile-label">Staff per 100</div>
+              <div class="popup-tile-value tabular-nums">Unavailable</div>
+            </div>
+            <div class="popup-tile">
+              <div class="popup-tile-label">Psych Unit</div>
+              <div class="popup-tile-value">Unavailable</div>
+            </div>
+            <div class="popup-tile">
+              <div class="popup-tile-label">Active Programs</div>
+              <div class="popup-tile-value tabular-nums">Unavailable</div>
+            </div>
+            <div class="popup-tile">
+              <div class="popup-tile-label">Max Custody</div>
+              <div class="popup-tile-value tabular-nums">Unavailable</div>
+            </div>
+            <div class="popup-tile popup-tile-wide">
+              <span class="popup-tile-label">PREA Abuse Incidents</span>
+              <span class="popup-tile-value tabular-nums">Unavailable</span>
+            </div>
+          </div>
+          <div class="popup-source-note">
+            <span>Source: BJS Census (CSFCF) &amp; PREA</span>
+            <span>Unmatched Record</span>
+          </div>
+          <div class="popup-glossary">
+            <strong>PREA:</strong> Prison Rape Elimination Act &middot;
+            <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State &amp; Federal Adult Correctional Facilities
+          </div>
+        </div>
+      `;
+    }
+
     const isHigh = facility.risk_tier === "high_stress";
     const flagged = isFlaggedDuplicate(facility);
     const eyebrowClass = isHigh ? "is-high" : "is-standard";
@@ -1908,6 +2019,15 @@
         fillOpacity: 0.85,
         interactive: false,
       },
+      unmatched: {
+        color: "#cbd5e1",
+        weight: 1.5,
+        opacity: 0.85,
+        dashArray: "2, 3",
+        fillColor: "#64748b",
+        fillOpacity: 0.65,
+        interactive: false,
+      },
     },
     light: {
       high_stress: {
@@ -1936,6 +2056,15 @@
         fillOpacity: 0.9,
         interactive: false,
       },
+      unmatched: {
+        color: "#334155",
+        weight: 1.5,
+        opacity: 0.9,
+        dashArray: "2, 3",
+        fillColor: "#64748b",
+        fillOpacity: 0.7,
+        interactive: false,
+      },
     },
   };
 
@@ -1947,8 +2076,13 @@
     state.basemapTheme = theme === "light" ? "light" : "dark";
     const palette = getMarkerPalette();
     for (const entry of state.facilityIndex) {
-      const isHigh = entry.facility.risk_tier === "high_stress";
-      const baseStyle = isHigh ? palette.high_stress : palette.standard;
+      const unmatched = isUnmatchedFacility(entry.facility);
+      const isHigh = !unmatched && entry.facility.risk_tier === "high_stress";
+      const baseStyle = unmatched
+        ? palette.unmatched
+        : isHigh
+        ? palette.high_stress
+        : palette.standard;
       if (entry.visualMarker && typeof entry.visualMarker.setStyle === "function") {
         entry.visualMarker.setStyle(baseStyle);
       }
@@ -2064,10 +2198,11 @@
   }
 
   function buildUniqueMarkerLabel(facility, labelCounts) {
-    const riskLabel =
-      facility.risk_tier === "high_stress"
-        ? "High Stress / PREA Concern"
-        : "Standard Facility";
+    const riskLabel = isUnmatchedFacility(facility)
+      ? "Metrics Unavailable"
+      : facility.risk_tier === "high_stress"
+      ? "High Stress / PREA Concern"
+      : "Standard Facility";
     const base = `${facility.name}, ${facility.state}, ${riskLabel}`;
     const seen = labelCounts.get(base) || 0;
     labelCounts.set(base, seen + 1);
@@ -2111,6 +2246,7 @@
     clearKeyboardMarkerFocus();
     state.highStressLayer.clearLayers();
     state.standardLayer.clearLayers();
+    state.unmatchedLayer.clearLayers();
     state.markerMap.clear();
     state.markerById.clear();
 
@@ -2119,11 +2255,20 @@
     const palette = getMarkerPalette();
 
     state.facilityIndex = facilities.map((facility) => {
-      const isHigh = facility.risk_tier === "high_stress";
-      const targetLayer = isHigh ? state.highStressLayer : state.standardLayer;
+      const unmatched = isUnmatchedFacility(facility);
+      const isHigh = !unmatched && facility.risk_tier === "high_stress";
+      const targetLayer = unmatched
+        ? state.unmatchedLayer
+        : isHigh
+        ? state.highStressLayer
+        : state.standardLayer;
       const visualRadius = computeRadius(facility.population);
       const ariaLabel = buildUniqueMarkerLabel(facility, labelCounts);
-      const baseStyle = isHigh ? palette.high_stress : palette.standard;
+      const baseStyle = unmatched
+        ? palette.unmatched
+        : isHigh
+        ? palette.high_stress
+        : palette.standard;
 
       // 1. Crisp non-interactive Canvas visual marker (dashed stroke for High Stress)
       const visualMarker = L.circleMarker([facility.latitude, facility.longitude], {
@@ -2245,16 +2390,26 @@
     const mult = state.sortDir === "asc" ? 1 : -1;
 
     return list.slice().sort((a, b) => {
+      const aVal = a[key];
+      const bVal = b[key];
+      const aMissing = aVal === null || aVal === undefined;
+      const bMissing = bVal === null || bVal === undefined;
+      if (aMissing !== bMissing) return aMissing ? 1 : -1;
+
       let cmp = 0;
-      if (key === "psychiatric_unit") {
-        cmp = (a.psychiatric_unit ? 1 : 0) - (b.psychiatric_unit ? 1 : 0);
-      } else if (NUMERIC_SORT_KEYS.has(key)) {
-        cmp = Number(a[key]) - Number(b[key]);
-      } else {
-        cmp = String(a[key]).localeCompare(String(b[key]));
+      if (!aMissing && !bMissing) {
+        if (key === "psychiatric_unit") {
+          cmp = (a.psychiatric_unit ? 1 : 0) - (b.psychiatric_unit ? 1 : 0);
+        } else if (NUMERIC_SORT_KEYS.has(key)) {
+          cmp = Number(aVal) - Number(bVal);
+        } else {
+          cmp = String(aVal).localeCompare(String(bVal));
+        }
       }
       if (cmp !== 0) return cmp * mult;
-      if (a.population !== b.population) return b.population - a.population;
+      const aPop = a.population === null || a.population === undefined ? -1 : a.population;
+      const bPop = b.population === null || b.population === undefined ? -1 : b.population;
+      if (aPop !== bPop) return bPop - aPop;
       return a.idx - b.idx;
     });
   }
@@ -2305,7 +2460,7 @@
     const facId = overrideFacilityId !== undefined ? overrideFacilityId : state.activeFacilityId;
     if (facId) params.set("facility", facId);
     if (state.compareIds.length > 0) params.set("compare", state.compareIds.join(","));
-    if (state.filters.verification !== "verified") {
+    if (state.filters.verification !== "all") {
       params.set("verification", state.filters.verification);
     }
     params.set("sort", state.sortKey);
@@ -2415,22 +2570,22 @@
     if (rowCountEl) {
       const total = state.facilities.length;
       const shown = state.filtered.length;
-      let flaggedShown = 0;
+      let unavailableShown = 0;
       for (const f of state.filtered) {
-        if (isFlaggedDuplicate(f)) flaggedShown += 1;
+        if (isUnmatchedFacility(f) || isFlaggedDuplicate(f)) unavailableShown += 1;
       }
-      const verifiedShown = shown - flaggedShown;
+      const verifiedShown = shown - unavailableShown;
 
       if (shown === 0) {
         rowCountEl.textContent = `0 / ${formatNumber(total)} Mapped Facilities`;
       } else if (shown === total) {
-        rowCountEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
-      } else if (flaggedShown === 0) {
+        rowCountEl.textContent = `${formatNumber(total)} Mapped Facilities (${formatNumber(verifiedShown)} Verified, ${formatNumber(unavailableShown)} Unavailable)`;
+      } else if (unavailableShown === 0) {
         rowCountEl.textContent = `${formatNumber(verifiedShown)} Verified / ${formatNumber(total)} Mapped Facilities`;
       } else if (verifiedShown === 0) {
-        rowCountEl.textContent = `${formatNumber(flaggedShown)} Flagged / ${formatNumber(total)} Mapped Facilities`;
+        rowCountEl.textContent = `${formatNumber(unavailableShown)} Unavailable / ${formatNumber(total)} Mapped Facilities`;
       } else {
-        rowCountEl.textContent = `${formatNumber(shown)} / ${formatNumber(total)} Mapped (${formatNumber(verifiedShown)} Verified, ${formatNumber(flaggedShown)} Flagged)`;
+        rowCountEl.textContent = `${formatNumber(shown)} / ${formatNumber(total)} Mapped (${formatNumber(verifiedShown)} Verified, ${formatNumber(unavailableShown)} Unavailable)`;
       }
     }
 
@@ -2460,7 +2615,8 @@
     if (isActive) rowClasses.push("active-row");
     if (f.isFlagged) rowClasses.push("flagged-row");
     const rowClassAttr = rowClasses.length ? ` class="${rowClasses.join(" ")}"` : "";
-    const preaRateClass = f.prea_rate > ctx.baselineRate ? " cell-prea-high" : "";
+    const preaRateClass =
+      f.prea_rate !== null && f.prea_rate > ctx.baselineRate ? " cell-prea-high" : "";
     const checkboxTitle = isDisabled
       ? "Maximum 4 facilities can be compared"
       : isChecked
@@ -2657,9 +2813,12 @@
       .map((id) => {
         const f = state.facilityById.get(id);
         if (!f) return "";
-        const preaClass = f.prea_incidents >= 12 ? " prea-high" : "";
-        const psychClass = f.psychiatric_unit ? " psych-yes" : "";
-        const flagNote = isFlaggedDuplicate(f)
+        const unmatched = isUnmatchedFacility(f);
+        const preaClass = !unmatched && f.prea_incidents >= 12 ? " prea-high" : "";
+        const psychClass = !unmatched && f.psychiatric_unit ? " psych-yes" : "";
+        const flagNote = unmatched
+          ? '<div class="compare-card-unmatched">Metrics unavailable (unmatched composite key)</div>'
+          : isFlaggedDuplicate(f)
           ? `<div class="compare-card-flag">Unverified duplicate metrics (${escapeHtml(f.collision_group_id || "")})</div>`
           : "";
         return (
@@ -2673,14 +2832,14 @@
           `<button type="button" class="compare-remove-btn target-min" data-remove-id="${escapeHtml(f.id)}" title="Remove from comparison" aria-label="Remove ${escapeHtml(formatTitleCase(f.name))}">&times;</button>` +
           "</div>" +
           '<div class="compare-metrics-grid">' +
-          `<div class="compare-metric"><span class="compare-metric-label">Pop</span><span class="compare-metric-val">${formatNumber(f.population)}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">Occ</span><span class="compare-metric-val">${formatFixed1(f.occupancy)}%</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">Staff/100</span><span class="compare-metric-val">${formatFixed1(f.staff_ratio)}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">PREA</span><span class="compare-metric-val${preaClass}">${formatNumber(f.prea_incidents)}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">PREA/100</span><span class="compare-metric-val${preaClass}">${formatFixed2(f.prea_rate)}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">Psych</span><span class="compare-metric-val${psychClass}">${f.psychiatric_unit ? "Yes" : "No"}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">Programs</span><span class="compare-metric-val">${formatNumber(f.active_programs)}</span></div>` +
-          `<div class="compare-metric"><span class="compare-metric-label">Max Cust</span><span class="compare-metric-val">${formatFixed1(f.max_custody)}%</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Pop</span><span class="compare-metric-val">${f.populationFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Occ</span><span class="compare-metric-val">${f.occupancyFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Staff/100</span><span class="compare-metric-val">${f.staffRatioFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">PREA</span><span class="compare-metric-val${preaClass}">${f.preaIncidentsFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">PREA/100</span><span class="compare-metric-val${preaClass}">${f.preaRateFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Psych</span><span class="compare-metric-val${psychClass}">${f.psychText}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Programs</span><span class="compare-metric-val">${f.activeProgramsFmt}</span></div>` +
+          `<div class="compare-metric"><span class="compare-metric-label">Max Cust</span><span class="compare-metric-val">${f.maxCustodyFmt}</span></div>` +
           "</div>" +
           "</div>"
         );
@@ -2719,8 +2878,11 @@
 
     const marker = state.markerById.get(id);
     if (marker && state.map) {
-      const targetGroup =
-        f.risk_tier === "high_stress" ? state.highStressLayer : state.standardLayer;
+      const targetGroup = isUnmatchedFacility(f)
+        ? state.unmatchedLayer
+        : f.risk_tier === "high_stress"
+        ? state.highStressLayer
+        : state.standardLayer;
       if ((opts.panMap || opts.openPopup) && !state.map.hasLayer(targetGroup)) {
         targetGroup.addTo(state.map);
       }
@@ -2882,6 +3044,22 @@
       facSubEl.textContent = isFiltered
         ? `of ${formatNumber(baseline.facilityCount)} \u00b7 ${metrics.stateCount} ${stateWord}`
         : `${metrics.stateCount} ${stateWord} \u00b7 BJS CSFCF`;
+    }
+
+    if (metrics.verifiedCount === 0) {
+      if (inmatesValEl) inmatesValEl.textContent = "\u2014";
+      if (inmatesSubEl) inmatesSubEl.textContent = "Metrics unavailable";
+      if (rateValEl) rateValEl.textContent = "\u2014";
+      if (rateDeltaEl) {
+        rateDeltaEl.textContent = `Nat'l ${formatFixed2(baseline.preaRate)} / 100`;
+        rateDeltaEl.className = "kpi-sub tabular-nums delta-neutral";
+      }
+      if (occValEl) occValEl.textContent = "\u2014";
+      if (highStressSubEl) highStressSubEl.textContent = "Metrics unavailable";
+      if (drawerSummaryEl) {
+        drawerSummaryEl.textContent = `${formatNumber(metrics.facilityCount)} mapped (metrics unavailable) \u00b7 Nat'l ${formatFixed2(baseline.preaRate)} PREA/100`;
+      }
+      return;
     }
 
     if (inmatesValEl) inmatesValEl.textContent = formatNumber(metrics.totalPopulation);
@@ -3228,7 +3406,9 @@
       const f = entry.facility;
       let match = true;
 
-      if (verification === "verified" && isFlaggedDuplicate(f)) match = false;
+      const unmatched = isUnmatchedFacility(f);
+      if (verification === "verified" && (unmatched || isFlaggedDuplicate(f))) match = false;
+      if (match && verification === "unmatched" && !unmatched) match = false;
       if (match && verification === "flagged" && !isFlaggedDuplicate(f)) match = false;
 
       if (match && query) {
@@ -3241,15 +3421,27 @@
         }
       }
       if (match && selectedState !== "all" && f.state !== selectedState) match = false;
-      if (match && tier !== "all" && f.risk_tier !== tier) match = false;
+      if (match && tier !== "all") {
+        if (tier === "unmatched") {
+          if (!unmatched) match = false;
+        } else if (unmatched || f.risk_tier !== tier) {
+          match = false;
+        }
+      }
       if (match && jurisdiction !== "all" && f.jurisdiction !== jurisdiction) match = false;
-      if (match && psych === "yes" && !f.psychiatric_unit) match = false;
-      if (match && psych === "no" && f.psychiatric_unit) match = false;
-      if (match && minOccupancy > 0 && Number(f.occupancy) < minOccupancy) match = false;
-      if (match && programs !== "all" && Number(f.active_programs) !== Number(programs)) {
+      if (match && psych === "yes" && (unmatched || !f.psychiatric_unit)) match = false;
+      if (match && psych === "no" && (unmatched || f.psychiatric_unit)) match = false;
+      if (match && minOccupancy > 0 && (unmatched || Number(f.occupancy) < minOccupancy)) {
         match = false;
       }
-      if (match && f.prea_incidents < minPrea) match = false;
+      if (
+        match &&
+        programs !== "all" &&
+        (unmatched || Number(f.active_programs) !== Number(programs))
+      ) {
+        match = false;
+      }
+      if (match && minPrea > 0 && (unmatched || f.prea_incidents < minPrea)) match = false;
 
       if (match) {
         filtered.push(f);
@@ -3302,7 +3494,7 @@
 
     const hasActiveFilters =
       Boolean(query) ||
-      verification !== "verified" ||
+      verification !== "all" ||
       selectedState !== "all" ||
       tier !== "all" ||
       jurisdiction !== "all" ||
@@ -3376,9 +3568,12 @@
       dirSearchInput.value = entry.facility.name;
     }
     state.filters.query = entry.facility.name;
+    const selectedUnmatched = isUnmatchedFacility(entry.facility);
+    const selectedFlagged = isFlaggedDuplicate(entry.facility);
     if (
-      (state.filters.verification === "verified" && isFlaggedDuplicate(entry.facility)) ||
-      (state.filters.verification === "flagged" && !isFlaggedDuplicate(entry.facility))
+      (state.filters.verification === "verified" && (selectedUnmatched || selectedFlagged)) ||
+      (state.filters.verification === "unmatched" && !selectedUnmatched) ||
+      (state.filters.verification === "flagged" && !selectedFlagged)
     ) {
       state.filters.verification = "all";
       const verificationSelect = document.getElementById("filter-verification");
@@ -3559,6 +3754,9 @@
       "Longitude",
       "Risk Layer",
       "Metrics Status",
+      "Match Confidence",
+      "Upstream CSFCF ID",
+      "Upstream PREA ID",
       "Collision Group",
       "Data Quality Note",
       "Source",
@@ -3566,8 +3764,11 @@
 
     const lines = [headers.map(csvEscape).join(",")];
     for (const f of rows) {
+      const unmatched = isUnmatchedFacility(f);
       const flagged = isFlaggedDuplicate(f);
-      const qualityNote = flagged
+      const qualityNote = unmatched
+        ? "No verified composite BJS CSFCF/PREA match; metrics withheld"
+        : flagged
         ? `Shared 8-metric profile across ${f.collisionGroupSize} facilities in source export`
         : "";
       lines.push(
@@ -3576,18 +3777,25 @@
           f.state,
           f.stateAbbr,
           f.jurisdiction,
-          f.population,
-          formatFixed1(f.occupancy),
-          formatFixed1(f.staff_ratio),
-          f.psychiatric_unit ? "Yes" : "No",
-          f.active_programs,
-          formatFixed1(f.max_custody),
-          f.prea_incidents,
-          formatFixed2(f.prea_rate),
+          unmatched ? "" : f.population,
+          unmatched ? "" : formatFixed1(f.occupancy),
+          unmatched ? "" : formatFixed1(f.staff_ratio),
+          unmatched ? "" : f.psychiatric_unit ? "Yes" : "No",
+          unmatched ? "" : f.active_programs,
+          unmatched ? "" : formatFixed1(f.max_custody),
+          unmatched ? "" : f.prea_incidents,
+          unmatched ? "" : formatFixed2(f.prea_rate),
           f.latitude,
           f.longitude,
-          f.risk_tier === "high_stress" ? "High Stress / PREA Concern" : "Standard Facility",
+          unmatched
+            ? "Metrics Unavailable"
+            : f.risk_tier === "high_stress"
+            ? "High Stress / PREA Concern"
+            : "Standard Facility",
           f.metrics_status || "verified",
+          f.match_confidence || "",
+          f.upstream_csfcf_id || "",
+          f.upstream_prea_id || "",
           f.collision_group_id || "",
           qualityNote,
           "BJS CSFCF",
@@ -3870,7 +4078,7 @@
     function resetAllFilters() {
       state.filters = {
         query: "",
-        verification: "verified",
+        verification: "all",
         state: "all",
         tier: "all",
         jurisdiction: "all",
@@ -3880,7 +4088,7 @@
         minPrea: 0,
       };
       if (searchInput) searchInput.value = "";
-      if (verificationSelect) verificationSelect.value = "verified";
+      if (verificationSelect) verificationSelect.value = "all";
       if (stateSelect) stateSelect.value = "all";
       if (tierSelect) tierSelect.value = "all";
       if (jurSelect) jurSelect.value = "all";
@@ -4435,12 +4643,14 @@
     }
 
     const verificationParam = params.get("verification");
+    const normalizedVerification =
+      verificationParam === "flagged" ? "unmatched" : verificationParam;
     const hasExplicitVerification =
-      verificationParam === "verified" ||
-      verificationParam === "all" ||
-      verificationParam === "flagged";
+      normalizedVerification === "verified" ||
+      normalizedVerification === "all" ||
+      normalizedVerification === "unmatched";
     if (hasExplicitVerification) {
-      state.filters.verification = verificationParam;
+      state.filters.verification = normalizedVerification;
     }
 
     syncFilterControlsFromState();
@@ -4487,10 +4697,15 @@
     const facilityParam = params.get("facility");
     if (!hasExplicitVerification && state.filters.verification === "verified") {
       const targetFac = facilityParam ? state.facilityById.get(facilityParam) : null;
-      const hasFlaggedCompare = state.compareIds.some((id) =>
-        isFlaggedDuplicate(state.facilityById.get(id))
-      );
-      if (isFlaggedDuplicate(targetFac) || hasFlaggedCompare) {
+      const hasUnavailableCompare = state.compareIds.some((id) => {
+        const fac = state.facilityById.get(id);
+        return isUnmatchedFacility(fac) || isFlaggedDuplicate(fac);
+      });
+      if (
+        isUnmatchedFacility(targetFac) ||
+        isFlaggedDuplicate(targetFac) ||
+        hasUnavailableCompare
+      ) {
         state.filters.verification = "all";
       }
     }

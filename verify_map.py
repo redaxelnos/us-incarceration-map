@@ -130,7 +130,7 @@ def _load_manifest_expectations(manifest_path: Path) -> tuple[int, dict[str, int
     assert isinstance(expected_tiers, dict), (
         f"Invalid tier_counts in {manifest_path.name}: {expected_tiers!r}"
     )
-    expected_keys = {"high_stress", "standard"}
+    expected_keys = {"high_stress", "standard", "unmatched"}
     assert set(expected_tiers.keys()) == expected_keys, (
         f"tier_counts keys in {manifest_path.name} must be {sorted(expected_keys)}, "
         f"got {sorted(expected_tiers.keys())}"
@@ -199,10 +199,16 @@ def verify(root: Path = ROOT) -> None:
     assert len(facilities) == expected_total, (
         f"Expected {expected_total} facilities (from data_manifest.json), found {len(facilities)}"
     )
-    tier_counts = {"high_stress": 0, "standard": 0}
+    tier_counts = {"high_stress": 0, "standard": 0, "unmatched": 0}
     for idx, rec in enumerate(facilities):
+        if rec.get("metrics_status") == "unmatched":
+            assert rec.get("risk_tier") is None, (
+                f"Unmatched record at {idx} must have risk_tier=null, got {rec.get('risk_tier')!r}"
+            )
+            tier_counts["unmatched"] += 1
+            continue
         tier = rec.get("risk_tier")
-        assert tier in tier_counts, f"Invalid risk_tier at {idx}: {tier!r}"
+        assert tier in ("high_stress", "standard"), f"Invalid risk_tier at {idx}: {tier!r}"
         tier_counts[tier] += 1
     assert tier_counts == expected_tier_counts, (
         f"Tier counts {tier_counts} != expected {expected_tier_counts} (from data_manifest.json)"
@@ -231,7 +237,8 @@ def verify(root: Path = ROOT) -> None:
         f"PASS: {index_path.name} & {app_js_path.name} verified — "
         f"{raw_size:,} raw HTML bytes ({gzip_size:,} gzip bytes), "
         f"{len(facilities)} facilities "
-        f"(high_stress: {tier_counts['high_stress']}, standard: {tier_counts['standard']}), "
+        f"(high_stress: {tier_counts['high_stress']}, standard: {tier_counts['standard']}, "
+        f"unmatched: {tier_counts['unmatched']}), "
         f"preferCanvas: true, lazy bindPopup & bindTooltip enabled, "
         f"JS syntax valid, HTML IDs unique & tags balanced."
     )

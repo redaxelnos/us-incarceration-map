@@ -301,9 +301,9 @@
 
           <div id="filter-controls-group" class="filter-controls-group">
             <select id="filter-verification" class="filter-select" aria-label="Metrics Verification Status">
-              <option value="verified" selected>Metrics: Verified Only</option>
-              <option value="all">Metrics: All Mapped</option>
-              <option value="flagged">Metrics: Flagged Duplicates</option>
+              <option value="all" selected>Metrics: All Mapped</option>
+              <option value="verified">Metrics: Verified Only</option>
+              <option value="unmatched">Metrics: Metrics Unavailable</option>
             </select>
 
             <select id="filter-state" class="filter-select" aria-label="State">
@@ -314,6 +314,7 @@
               <option value="all">Risk Tier: All</option>
               <option value="high_stress">High Stress</option>
               <option value="standard">Standard</option>
+              <option value="unmatched">Metrics Unavailable</option>
             </select>
 
             <select id="filter-jurisdiction" class="filter-select" aria-label="Jurisdiction">
@@ -380,6 +381,10 @@
           <div class="legend-item">
             <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
             <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot legend-dot-unmatched" aria-hidden="true"></span>
+            <span id="legend-unmatched-label">Metrics Unavailable</span>
           </div>
           <div class="legend-item legend-size">
             <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>
