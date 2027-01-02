@@ -441,6 +441,94 @@ class RebuildFacilitiesTest(unittest.TestCase):
                 f"Expected cross-state collision rejection error, got: {errors}",
             )
 
+    def test_prea_scaling_generated_and_drift_rejected(self) -> None:
+        manifest = json.loads((ROOT / "data" / "data_manifest.json").read_text(encoding="utf-8"))
+        prea_note = manifest["methodology_notes"]["prea_scaling"]
+        self.assertIn("12: 297", prea_note)
+        self.assertIn("24: 62", prea_note)
+        self.assertIn("139 unmatched", prea_note)
+        self.assertNotIn("393", prea_note)
+        self.assertNotIn("36: 9", prea_note)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            fac_path = tmp / "facilities.json"
+            man_path = tmp / "manifest.json"
+            fac_bytes = (ROOT / "data" / "facilities.json").read_bytes()
+            fac_path.write_bytes(fac_bytes)
+
+            drifted_manifest = json.loads(json.dumps(manifest))
+            drifted_manifest["methodology_notes"]["prea_scaling"] = (
+                "All 498 PREA incident counts preserved from the source export occur in exact "
+                "multiples of 12 (12: 393, 24: 96, 36: 9)."
+            )
+            man_path.write_text(json.dumps(drifted_manifest, indent=2) + "\n", encoding="utf-8")
+
+            errors = validate_data.validate(fac_path, man_path)
+            self.assertTrue(
+                any("methodology_notes.prea_scaling" in err for err in errors),
+                f"Expected prea_scaling drift error, got: {errors}",
+            )
+
+            # Verify build_manifest automatically reflects future threshold counts (e.g. 36).
+            synthetic = [
+                {
+                    "name": "ALPHA PRISON",
+                    "jurisdiction": "STATE",
+                    "state": "TEXAS",
+                    "latitude": 30.2,
+                    "longitude": -97.7,
+                    "population": 1000,
+                    "occupancy": 100.0,
+                    "staff_ratio": 20.0,
+                    "psychiatric_unit": True,
+                    "active_programs": 2,
+                    "max_custody": 15.0,
+                    "prea_incidents": 36,
+                    "risk_tier": "high_stress",
+                    "metrics_status": "verified",
+                    "collision_group_id": None,
+                    "upstream_csfcf_id": "TX-1",
+                    "upstream_prea_id": "P-1",
+                    "match_confidence": "exact_composite",
+                },
+                {
+                    "name": "BETA PRISON",
+                    "jurisdiction": "STATE",
+                    "state": "MAINE",
+                    "latitude": 44.3,
+                    "longitude": -69.7,
+                    "population": None,
+                    "occupancy": None,
+                    "staff_ratio": None,
+                    "psychiatric_unit": None,
+                    "active_programs": None,
+                    "max_custody": None,
+                    "prea_incidents": None,
+                    "risk_tier": None,
+                    "metrics_status": "unmatched",
+                    "collision_group_id": None,
+                    "upstream_csfcf_id": None,
+                    "upstream_prea_id": None,
+                    "match_confidence": "unmatched",
+                },
+            ]
+            syn_bytes = (json.dumps(synthetic, indent=2) + "\n").encode("utf-8")
+            syn_manifest = rebuild_facilities.build_manifest(
+                manifest,
+                synthetic,
+                syn_bytes,
+                used_upstream=True,
+                last_verified="2027-01-01",
+            )
+            self.assertIn("36: 1", syn_manifest["methodology_notes"]["prea_scaling"])
+            self.assertIn("1 unmatched", syn_manifest["methodology_notes"]["prea_scaling"])
+            syn_fac_path = tmp / "syn_facilities.json"
+            syn_man_path = tmp / "syn_manifest.json"
+            syn_fac_path.write_bytes(syn_bytes)
+            syn_man_path.write_text(json.dumps(syn_manifest, indent=2) + "\n", encoding="utf-8")
+            self.assertEqual(validate_data.validate(syn_fac_path, syn_man_path), [])
+
 
 if __name__ == "__main__":
     unittest.main()

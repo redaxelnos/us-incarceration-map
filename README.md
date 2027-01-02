@@ -12,11 +12,11 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 
 ### Key Capabilities
 
-- **Canvas-Accelerated Spatial Explorer:** Renders all 498 geocoded facilities with `preferCanvas: true` and lazy-bound popups/tooltips for fast startup and responsive pan/zoom across High Stress (`272`) and Standard (`226`) risk tiers.
+- **Canvas-Accelerated Spatial Explorer:** Renders all 498 geocoded facilities with `preferCanvas: true` and lazy-bound popups/tooltips for fast startup and responsive pan/zoom across High Stress (`168`), Standard (`191`), and Metrics Unavailable / unmatched (`139`) tiers.
 - **Published Multivariate Regression Narrative:** Presents offline regression findings (`n = 437` facilities with complete covariates) highlighting protective institutional factors (mental health unit availability, program richness, max custody ratio) alongside overcrowding risk.
 - **Virtualized Facility Directory & Filtering:** Supports real-time search, jurisdiction and risk-tier filtering, and incremental checkbox synchronization inside a virtualized facility drawer without DOM bloat.
 - **Shareable URL State:** Persists active filters and map viewport coordinates in URL query parameters so analysts can share exact views.
-- **Data Quality & Duplicate-Metrics Transparency:** Explicitly distinguishes `359` facilities with verified unique 8-metric profiles from `139` facilities flagged for unverified duplicate metrics preserved verbatim from the source export.
+- **Data Quality & Duplicate-Metrics Transparency:** Explicitly distinguishes `359` facilities with verified unique 8-metric profiles from `139` unmatched facilities whose unverified legacy duplicate metrics have been cleared to `null`.
 - **Accessibility & Static-Site Security:** Includes skip links, keyboard map-panning controls, WCAG-aligned markup, strict Content-Security-Policy headers, Subresource Integrity (SRI) on CDN assets, and SHA-256 checksums + build provenance attestations on GitHub Pages deployment.
 
 ## Live Demo
@@ -97,7 +97,7 @@ Then open `http://127.0.0.1:8000/index.html` in your browser.
 | :--- | :--- | :--- |
 | Facility Covariates (`population`, `occupancy`, `staff_ratio`, `psychiatric_unit`, `active_programs`, `max_custody`) | [Bureau of Justice Statistics (BJS) CSFCF](https://bjs.ojp.gov/data-collection/census-state-and-federal-adult-correctional-facilities-ccf-formerly-csfacf) | 2019 BJS CSFCF Statistical Tables (published 2021) |
 | Sexual Victimization & Risk Tier (`prea_incidents`, `risk_tier`) | [BJS Survey of Sexual Victimization (SSV) / PREA Audits](https://bjs.ojp.gov/data-collection/survey-sexual-victimization-ssv) | 2019–2020 facility records |
-| Checksum & Audit Manifest | Generated & verified read-only | [`data/data_manifest.json`](data/data_manifest.json) (`498` mapped facilities; `359` verified unique profiles, `139` flagged duplicate-metric records) |
+| Checksum & Audit Manifest | Generated & verified read-only | [`data/data_manifest.json`](data/data_manifest.json) (`498` mapped facilities; `168` High Stress, `191` Standard, `139` unmatched records with null metrics) |
 
 ### Automated Provenance Verification
 

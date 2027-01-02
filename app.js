@@ -18,7 +18,7 @@
   const VALID_PSYCH = new Set(["yes", "no"]);
   const VALID_MIN_OCCUPANCY = new Set([75, 90, 100, 125, 150]);
   const VALID_PROGRAMS = new Set(["0", "1", "2", "3", "4"]);
-  const VALID_MIN_PREA = new Set([12, 24, 36]);
+  const VALID_MIN_PREA = new Set([12, 24]);
 
   const STATE_ABBR_MAP = {
     ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
@@ -1173,7 +1173,8 @@
 
   function computeStateRollups(facilities, baseline) {
     const list = Array.isArray(facilities) ? facilities : [];
-    const baselineRate = baseline ? baseline.preaRate : 0;
+    const hasBaseline = !baseline || baseline.verifiedCount !== 0;
+    const baselineRate = baseline && hasBaseline ? Number(baseline.preaRate) || 0 : 0;
     const grouped = new Map();
 
     for (let i = 0; i < list.length; i++) {
@@ -1194,17 +1195,20 @@
     const rollups = [];
     for (const bucket of grouped.values()) {
       const metrics = computeAggregateMetrics(bucket.facilities);
+      const hasVerified = metrics.verifiedCount > 0;
       rollups.push({
         state: bucket.state,
         stateAbbr: bucket.stateAbbr,
         facilityCount: metrics.facilityCount,
-        totalPopulation: metrics.totalPopulation,
-        weightedOccupancy: metrics.weightedOccupancy,
-        highStressCount: metrics.highStressCount,
-        highStressShare: metrics.highStressShare,
-        totalPrea: metrics.totalPrea,
-        preaRate: metrics.preaRate,
-        rateDelta: metrics.preaRate - baselineRate,
+        verifiedCount: metrics.verifiedCount,
+        unmatchedCount: metrics.unmatchedCount,
+        totalPopulation: hasVerified ? metrics.totalPopulation : null,
+        weightedOccupancy: hasVerified ? metrics.weightedOccupancy : null,
+        highStressCount: hasVerified ? metrics.highStressCount : null,
+        highStressShare: hasVerified ? metrics.highStressShare : null,
+        totalPrea: hasVerified ? metrics.totalPrea : null,
+        preaRate: hasVerified ? metrics.preaRate : null,
+        rateDelta: hasVerified && hasBaseline ? metrics.preaRate - baselineRate : null,
       });
     }
 
@@ -2929,6 +2933,43 @@
     }
   }
 
+  function populatePreaFilter(facilities) {
+    const thresholds = Array.from(
+      new Set(
+        (Array.isArray(facilities) ? facilities : [])
+          .filter(
+            (f) =>
+              !isUnmatchedFacility(f) &&
+              typeof f.prea_incidents === "number" &&
+              Number.isFinite(f.prea_incidents) &&
+              f.prea_incidents > 0
+          )
+          .map((f) => f.prea_incidents)
+      )
+    ).sort((a, b) => a - b);
+
+    VALID_MIN_PREA.clear();
+    for (const threshold of thresholds) {
+      VALID_MIN_PREA.add(threshold);
+    }
+
+    const preaSelect = document.getElementById("filter-prea");
+    if (!preaSelect) return;
+
+    preaSelect.innerHTML = '<option value="0">Min PREA: Any</option>';
+    for (const threshold of thresholds) {
+      const opt = document.createElement("option");
+      opt.value = String(threshold);
+      opt.textContent = `PREA \u2265 ${formatNumber(threshold)}`;
+      preaSelect.appendChild(opt);
+    }
+
+    if (state.filters.minPrea > 0 && !VALID_MIN_PREA.has(state.filters.minPrea)) {
+      state.filters.minPrea = 0;
+    }
+    preaSelect.value = String(state.filters.minPrea);
+  }
+
   function toggleCompare(id, checked) {
     const facility = state.facilityById.get(id);
     if (!facility) return;
@@ -2982,6 +3023,9 @@
   }
 
   function getDeltaToneClass(delta) {
+    if (delta === null || delta === undefined || !Number.isFinite(delta)) {
+      return "delta-neutral";
+    }
     if (delta > 0.005) return "delta-higher";
     if (delta < -0.005) return "delta-lower";
     return "delta-neutral";
@@ -3100,14 +3144,26 @@
     const mult = state.stateSortDir === "asc" ? 1 : -1;
 
     return list.slice().sort((a, b) => {
+      const aVal = a[key];
+      const bVal = b[key];
+      const aMissing = aVal === null || aVal === undefined;
+      const bMissing = bVal === null || bVal === undefined;
+      if (aMissing !== bMissing) return aMissing ? 1 : -1;
+
       let cmp = 0;
-      if (NUMERIC_STATE_SORT_KEYS.has(key)) {
-        cmp = Number(a[key]) - Number(b[key]);
-      } else {
-        cmp = String(a[key]).localeCompare(String(b[key]));
+      if (!aMissing && !bMissing) {
+        if (NUMERIC_STATE_SORT_KEYS.has(key)) {
+          cmp = Number(aVal) - Number(bVal);
+        } else {
+          cmp = String(aVal).localeCompare(String(bVal));
+        }
       }
       if (cmp !== 0) return cmp * mult;
-      if (a.totalPopulation !== b.totalPopulation) return b.totalPopulation - a.totalPopulation;
+      const aPop =
+        a.totalPopulation === null || a.totalPopulation === undefined ? -1 : a.totalPopulation;
+      const bPop =
+        b.totalPopulation === null || b.totalPopulation === undefined ? -1 : b.totalPopulation;
+      if (aPop !== bPop) return bPop - aPop;
       return a.state.localeCompare(b.state);
     });
   }
@@ -3152,21 +3208,72 @@
       const rowsHtml = new Array(sorted.length);
       for (let i = 0; i < sorted.length; i++) {
         const s = sorted[i];
+        const hasVerified =
+          typeof s.verifiedCount === "number"
+            ? s.verifiedCount > 0
+            : s.totalPopulation !== null && s.totalPopulation !== undefined;
+        const unmatchedCount =
+          typeof s.unmatchedCount === "number"
+            ? s.unmatchedCount
+            : Math.max(0, (Number(s.facilityCount) || 0) - (Number(s.verifiedCount) || 0));
+        const verifiedCount =
+          typeof s.verifiedCount === "number"
+            ? s.verifiedCount
+            : hasVerified
+              ? s.facilityCount
+              : 0;
         const deltaClass = getDeltaToneClass(s.rateDelta);
-        const rateClass = s.rateDelta > 0.005 ? " cell-prea-high" : "";
+        const rateClass =
+          hasVerified && s.rateDelta !== null && s.rateDelta !== undefined && s.rateDelta > 0.005
+            ? " cell-prea-high"
+            : "";
         const isSelectedState = state.filters.state === s.state;
         const displayName = formatTitleCase(s.state);
+
+        const coverageTitle =
+          unmatchedCount > 0
+            ? ` title="${escapeHtml(`${formatNumber(verifiedCount)} verified, ${formatNumber(unmatchedCount)} unmatched of ${formatNumber(s.facilityCount)} mapped facilities`)}"`
+            : "";
+        const facilitiesCellHtml =
+          unmatchedCount > 0
+            ? `${formatNumber(s.facilityCount)} <span class="state-coverage-note">(${formatNumber(verifiedCount)} verified)</span>`
+            : formatNumber(s.facilityCount);
+
+        const popCell =
+          hasVerified && s.totalPopulation !== null && s.totalPopulation !== undefined
+            ? `<td class="num">${formatNumber(s.totalPopulation)}</td>`
+            : '<td class="num delta-neutral">N/A</td>';
+        const occCell =
+          hasVerified && s.weightedOccupancy !== null && s.weightedOccupancy !== undefined
+            ? `<td class="num">${formatFixed1(s.weightedOccupancy)}%</td>`
+            : '<td class="num delta-neutral">N/A</td>';
+        const highStressCell =
+          hasVerified && s.highStressShare !== null && s.highStressShare !== undefined
+            ? `<td class="num">${formatFixed1(s.highStressShare)}%</td>`
+            : '<td class="num delta-neutral">N/A</td>';
+        const preaCell =
+          hasVerified && s.totalPrea !== null && s.totalPrea !== undefined
+            ? `<td class="num">${formatNumber(s.totalPrea)}</td>`
+            : '<td class="num delta-neutral">N/A</td>';
+        const preaRateCell =
+          hasVerified && s.preaRate !== null && s.preaRate !== undefined
+            ? `<td class="num${rateClass}">${formatFixed2(s.preaRate)}</td>`
+            : '<td class="num delta-neutral">N/A</td>';
+        const deltaCell =
+          hasVerified && s.rateDelta !== null && s.rateDelta !== undefined
+            ? `<td class="num ${deltaClass}">${formatSignedFixed2(s.rateDelta)}</td>`
+            : '<td class="num delta-neutral">N/A</td>';
 
         rowsHtml[i] =
           `<tr data-state="${escapeHtml(s.state)}" tabindex="0"${isSelectedState ? ' class="active-row"' : ""} title="Filter facilities to ${escapeHtml(displayName)}">` +
           `<td class="cell-facility">${escapeHtml(displayName)} <span class="state-abbr-pill">${escapeHtml(s.stateAbbr)}</span></td>` +
-          `<td class="num">${formatNumber(s.facilityCount)}</td>` +
-          `<td class="num">${formatNumber(s.totalPopulation)}</td>` +
-          `<td class="num">${formatFixed1(s.weightedOccupancy)}%</td>` +
-          `<td class="num">${formatFixed1(s.highStressShare)}%</td>` +
-          `<td class="num">${formatNumber(s.totalPrea)}</td>` +
-          `<td class="num${rateClass}">${formatFixed2(s.preaRate)}</td>` +
-          `<td class="num ${deltaClass}">${formatSignedFixed2(s.rateDelta)}</td>` +
+          `<td class="num"${coverageTitle}>${facilitiesCellHtml}</td>` +
+          popCell +
+          occCell +
+          highStressCell +
+          preaCell +
+          preaRateCell +
+          deltaCell +
           `<td class="col-action"><button type="button" class="state-drill-btn" data-state-drill="${escapeHtml(s.state)}" aria-label="Filter to ${escapeHtml(displayName)}">View</button></td>` +
           "</tr>";
       }
@@ -3813,6 +3920,8 @@
       "State",
       "State Abbr",
       "Mapped Facilities",
+      "Verified Facilities",
+      "Unmatched Facilities",
       "Total Inmates",
       "Weighted Occupancy (%)",
       "High Stress Facilities",
@@ -3828,18 +3937,47 @@
     const lines = [headers.map(csvEscape).join(",")];
 
     for (const s of stateRows) {
+      const hasVerified =
+        typeof s.verifiedCount === "number"
+          ? s.verifiedCount > 0
+          : s.totalPopulation !== null && s.totalPopulation !== undefined;
+      const verifiedCount =
+        typeof s.verifiedCount === "number"
+          ? s.verifiedCount
+          : hasVerified
+            ? s.facilityCount
+            : 0;
+      const unmatchedCount =
+        typeof s.unmatchedCount === "number"
+          ? s.unmatchedCount
+          : Math.max(0, (Number(s.facilityCount) || 0) - verifiedCount);
+
       lines.push(
         [
           formatTitleCase(s.state),
           s.stateAbbr,
           s.facilityCount,
-          s.totalPopulation,
-          formatFixed1(s.weightedOccupancy),
-          s.highStressCount,
-          formatFixed1(s.highStressShare),
-          s.totalPrea,
-          formatFixed2(s.preaRate),
-          formatSignedFixed2(s.rateDelta),
+          verifiedCount,
+          unmatchedCount,
+          hasVerified && s.totalPopulation !== null && s.totalPopulation !== undefined
+            ? s.totalPopulation
+            : "N/A",
+          hasVerified && s.weightedOccupancy !== null && s.weightedOccupancy !== undefined
+            ? formatFixed1(s.weightedOccupancy)
+            : "N/A",
+          hasVerified && s.highStressCount !== null && s.highStressCount !== undefined
+            ? s.highStressCount
+            : "N/A",
+          hasVerified && s.highStressShare !== null && s.highStressShare !== undefined
+            ? formatFixed1(s.highStressShare)
+            : "N/A",
+          hasVerified && s.totalPrea !== null && s.totalPrea !== undefined ? s.totalPrea : "N/A",
+          hasVerified && s.preaRate !== null && s.preaRate !== undefined
+            ? formatFixed2(s.preaRate)
+            : "N/A",
+          hasVerified && s.rateDelta !== null && s.rateDelta !== undefined
+            ? formatSignedFixed2(s.rateDelta)
+            : "N/A",
           scopeNote,
         ]
           .map(csvEscape)
@@ -4775,6 +4913,7 @@
 
       renderManifest(manifest);
       populateStateFilter(state.facilities);
+      populatePreaFilter(state.facilities);
       buildFacilityIndex(state.facilities);
       const facilityParam = parseUrlState();
       applyFilters({ syncUrl: false });
@@ -4808,6 +4947,8 @@
         generateStateSummaryCsv,
         computeAggregateMetrics,
         computeStateRollups,
+        getSortedStateRollups,
+        populatePreaFilter,
       };
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
