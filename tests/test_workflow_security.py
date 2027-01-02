@@ -165,6 +165,33 @@ jobs:
             wf_text.index(pr_pin),
         )
 
+    def test_deploy_pages_workflow_enforces_workflow_mode_guard_and_python_311(self) -> None:
+        wf_text = (WORKFLOWS_DIR / "deploy-pages.yml").read_text(encoding="utf-8")
+
+        # Top-level permissions remain read-only; build job grants pages: read.
+        top_level_section = wf_text.split("jobs:", maxsplit=1)[0]
+        self.assertIn("contents: read", top_level_section)
+        self.assertNotIn("pages: write", top_level_section)
+        self.assertNotIn("contents: write", wf_text)
+
+        build_section = wf_text.split("  deploy:", maxsplit=1)[0]
+        self.assertIn("pages: read", build_section)
+        self.assertIn('python-version: "3.11"', build_section)
+        self.assertNotIn('python-version: "3.12"', build_section)
+
+        # Pre-deploy guard queries Pages build_type with GITHUB_TOKEN and fails fast
+        # with remediation instructions before configuring or uploading Pages artifacts.
+        self.assertIn("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", build_section)
+        self.assertIn('gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type', build_section)
+        self.assertIn(
+            "gh api -X PUT repos/${GITHUB_REPOSITORY}/pages -f build_type=workflow",
+            build_section,
+        )
+        self.assertLess(
+            build_section.index('gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type'),
+            build_section.index("actions/configure-pages@"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
