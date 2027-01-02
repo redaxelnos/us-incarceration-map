@@ -2,6 +2,31 @@
 
 Before committing or opening a pull request, run the exact verification checks executed by `.github/workflows/ci.yml` from the repository root.
 
+## Dependency Management
+
+- `pyproject.toml` is the source of truth for direct dev dependencies under `[project.optional-dependencies].dev` (`requires-python = ">=3.11"`).
+- `requirements-dev.txt` is an exact-pinned (`==`) lockfile compiled for Linux Python 3.11 (`x86_64-unknown-linux-gnu`) and must use LF line endings. Do not hand-edit `requirements-dev.txt`.
+
+### Regenerating `requirements-dev.txt`
+
+After adding, removing, or modifying a dev dependency in `pyproject.toml`, regenerate `requirements-dev.txt` with:
+
+```bash
+uv pip compile pyproject.toml --extra dev --python-version 3.11 --python-platform x86_64-unknown-linux-gnu -o requirements-dev.txt
+```
+
+To intentionally upgrade pinned package versions:
+
+```bash
+uv pip compile pyproject.toml --extra dev --upgrade --python-version 3.11 --python-platform x86_64-unknown-linux-gnu -o requirements-dev.txt
+```
+
+### Verifying the Lockfile Locally
+
+```bash
+uv pip compile pyproject.toml --extra dev --python-version 3.11 --python-platform x86_64-unknown-linux-gnu -o requirements-dev.txt && git diff --exit-code requirements-dev.txt
+```
+
 ## Local Verification Commands
 
 ### 1. Lint and Format Check (Ruff)
