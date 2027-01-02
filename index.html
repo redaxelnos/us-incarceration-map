@@ -451,6 +451,17 @@
           </div>
 
           <div class="facility-drawer-actions">
+            <button type="button" id="toolbar-fact-sheet-btn" class="drawer-btn" title="Open printable policy fact sheet">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+                <polyline points="10 9 9 9 8 9"></polyline>
+              </svg>
+              <span>Fact Sheet</span>
+            </button>
+
             <button type="button" id="toolbar-copy-link-btn" class="drawer-btn" title="Copy shareable link to current view">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
@@ -503,6 +514,15 @@
             <div class="compare-tray-header">
               <span id="compare-tray-title" class="compare-tray-title">COMPARE (0 / 4)</span>
               <div class="compare-tray-actions">
+                <button type="button" id="compare-fact-sheet-btn" class="drawer-btn drawer-btn-subtle" title="Open printable fact sheet for compared facilities">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                  </svg>
+                  <span>Fact Sheet</span>
+                </button>
                 <button type="button" id="compare-copy-link-btn" class="drawer-btn drawer-btn-subtle" title="Copy link to active comparison">
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
@@ -573,6 +593,99 @@
       <div id="map-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     </main>
   </div>
+
+  <!-- Printable Fact Sheet Preview Overlay -->
+  <div
+    id="fact-sheet-modal"
+    class="fact-sheet-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="fact-sheet-doc-title"
+    hidden
+  >
+    <div class="fact-sheet-dialog">
+      <header id="fact-sheet-header-bar" class="fact-sheet-header-bar">
+        <div class="fact-sheet-scope-tabs" role="tablist" aria-label="Fact sheet scope">
+          <button
+            type="button"
+            id="fact-sheet-scope-state"
+            class="fact-sheet-scope-btn"
+            role="tab"
+            aria-selected="false"
+            data-fact-sheet-scope="state"
+          >
+            Active State
+          </button>
+          <button
+            type="button"
+            id="fact-sheet-scope-facility"
+            class="fact-sheet-scope-btn"
+            role="tab"
+            aria-selected="false"
+            data-fact-sheet-scope="facility"
+          >
+            Selected Facility
+          </button>
+          <button
+            type="button"
+            id="fact-sheet-scope-compare"
+            class="fact-sheet-scope-btn"
+            role="tab"
+            aria-selected="false"
+            data-fact-sheet-scope="compare"
+          >
+            Compared (0)
+          </button>
+          <button
+            type="button"
+            id="fact-sheet-scope-filtered"
+            class="fact-sheet-scope-btn is-active"
+            role="tab"
+            aria-selected="true"
+            data-fact-sheet-scope="filtered"
+          >
+            Filtered View
+          </button>
+        </div>
+
+        <div class="fact-sheet-header-actions">
+          <button type="button" id="fact-sheet-print-btn" class="fact-sheet-action-btn fact-sheet-action-primary">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+            <span>Print / Save PDF</span>
+          </button>
+          <button type="button" id="fact-sheet-download-btn" class="fact-sheet-action-btn">
+            <span>Download HTML</span>
+          </button>
+          <button type="button" id="fact-sheet-copy-citation-btn" class="fact-sheet-action-btn">
+            <span>Copy Citation</span>
+          </button>
+          <button
+            type="button"
+            id="fact-sheet-close-btn"
+            class="fact-sheet-close-btn"
+            aria-label="Close Fact Sheet Preview"
+            title="Close Fact Sheet Preview (Esc)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="fact-sheet-scroll-body">
+        <article id="fact-sheet-paper" class="fact-sheet-paper" aria-live="polite"></article>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Top-Level Print Container (hidden on screen, paginated in @media print) -->
+  <div id="fact-sheet-print-root" class="fact-sheet-print-root" aria-hidden="true"></div>
 
   <script
     src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
