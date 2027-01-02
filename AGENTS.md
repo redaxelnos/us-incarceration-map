@@ -31,15 +31,26 @@ python3 verify_map.py
 node --check app.js
 ```
 
+### 4. Playwright Browser and Unit Tests
+
+CI runs the Playwright Chromium browser tests and Python unit tests in a parallel `browser-tests` job using the pinned dependencies in `requirements-dev.txt` (`playwright==1.65.2`). To run the full test suite locally:
+
+```bash
+python3 -m pip install -r requirements-dev.txt
+python3 -m playwright install --with-deps chromium
+python3 -m unittest discover -s tests -p "test_*.py" -v
+```
+
 ## Notes
 
-- **No Python runtime dependencies for verification scripts**: Both `scripts/validate_data.py` and `verify_map.py` use only the Python standard library; only Ruff (`ruff==0.17.6`) is installed for lint and format checks.
+- **Python dependencies**: Both `scripts/validate_data.py` and `verify_map.py` use only the Python standard library. CI and local dev checks install pinned dependencies from `requirements-dev.txt`: `ruff==0.17.6` for lint/format checks and `playwright==1.65.2` for the Chromium browser tests (`tests/test_url_state.py` and `tests/test_a11y_primitives.py`).
 - **What each check verifies**:
   - `ruff check .` — enforces the Python lint rules configured in `pyproject.toml`.
   - `ruff format --check .` — verifies Python formatting matches `pyproject.toml` without modifying files.
   - `python3 scripts/validate_data.py` — validates `data/facilities.json` and `data/data_manifest.json` JSON syntax, required fields, US coordinate bounds, numeric ranges, and aggregate tier/jurisdiction counts.
   - `python3 verify_map.py` — verifies `index.html` raw and gzip byte budgets, `preferCanvas: true` in `app.js`, facility dataset counts, absence of eager jQuery calls, and lazy `bindPopup`/`bindTooltip` callbacks with `escapeHtml`.
   - `node --check app.js` — verifies JavaScript syntax in `app.js` using Node.js without executing browser code.
+  - `python3 -m unittest discover -s tests -p "test_*.py" -v` — executes the Playwright Chromium browser tests (`tests/test_url_state.py` for shareable URL filter/viewport persistence and `tests/test_a11y_primitives.py` for virtualization/focus/accessibility invariants) along with the Python unit and workflow security tests (`tests/test_workflow_security.py`, `tests/test_docs_and_metadata.py`, and `tests/test_rebuild_facilities.py`).
 - **Exit codes**: Every command must exit with status `0` before pushing changes.
 
 ## Additional Local Code Quality Checks
