@@ -94,6 +94,14 @@ class ColorByMetricSwitcherTest(unittest.TestCase):
                 "max_custody": ["eq0", "0_10", "10_25", "25_50", "gte50", "unmatched"],
                 "active_programs": ["0", "1", "2", "3", "4", "unmatched"],
                 "psychiatric_unit": ["yes", "no", "unmatched"],
+                "model_residual": [
+                    "much_lower",
+                    "lower",
+                    "near_zero",
+                    "higher",
+                    "much_higher",
+                    "unmatched",
+                ],
             }
 
             for metric_key, expected_keys in expected_bins.items():
@@ -322,6 +330,74 @@ class ColorByMetricSwitcherTest(unittest.TestCase):
             )
             self.assertEqual(fallback["colorBy"], "risk_tier")
             self.assertEqual(fallback["selectVal"], "risk_tier")
+        finally:
+            context.close()
+
+
+    def test_live_ols_parity_controls_and_residual_url_round_trip(self) -> None:
+        context, page = self._new_page()
+        try:
+            page.goto(f"{self.base_url}?colorBy=model_residual", wait_until="domcontentloaded")
+            self._wait_for_app_ready(page)
+
+            baseline = page.evaluate(
+                """() => {
+                    const app = window.__US_INCARCERATION_APP__;
+                    const st = app.getState();
+                    const reg = st.regression.result;
+                    const manifest = st.manifest;
+                    return {
+                        colorBy: st.colorBy,
+                        selectVal: document.getElementById('color-by-select').value,
+                        ok: reg.ok,
+                        n: reg.sampleSize,
+                        manifestN: manifest.regression_sample_size,
+                        r2: reg.rSquared,
+                        manifestR2: manifest.regression_baseline.linear_hc3.r_squared,
+                        psychCoef: reg.coefficients.find((c) => c.key === 'psychiatric_unit').coefficient,
+                        manifestPsychCoef: manifest.regression_baseline.linear_hc3.coefficients.find(
+                            (c) => c.key === 'psychiatric_unit'
+                        ).coefficient,
+                        noteText: document.getElementById('regression-sample-note').textContent,
+                    };
+                }"""
+            )
+            self.assertEqual(baseline["colorBy"], "model_residual")
+            self.assertEqual(baseline["selectVal"], "model_residual")
+            self.assertTrue(baseline["ok"])
+            self.assertEqual(baseline["n"], baseline["manifestN"])
+            self.assertAlmostEqual(baseline["r2"], baseline["manifestR2"], places=3)
+            self.assertAlmostEqual(baseline["psychCoef"], baseline["manifestPsychCoef"], places=3)
+            self.assertIn("Live OLS", baseline["noteText"])
+
+            # Switching to log outcome must recalculate live and sync URL parameter.
+            page.select_option("#regression-outcome-select", "log")
+            log_state = page.evaluate(
+                """() => {
+                    const app = window.__US_INCARCERATION_APP__;
+                    const st = app.getState();
+                    return {
+                        outcome: st.regression.outcome,
+                        r2: st.regression.result.rSquared,
+                        manifestLogR2: st.manifest.regression_baseline.log_hc3.r_squared,
+                    };
+                }"""
+            )
+            self.assertEqual(log_state["outcome"], "log")
+            self.assertAlmostEqual(log_state["r2"], log_state["manifestLogR2"], places=3)
+            self.assertEqual(parse_qs(urlparse(page.url).query).get("regOutcome"), ["log"])
+
+            # Filtering to a single state must recompute live OLS on that state's verified subset.
+            page.click("#toggle-filters-btn")
+            page.select_option("#filter-state", "TEXAS")
+            tx_state = page.evaluate(
+                """() => {
+                    const reg = window.__US_INCARCERATION_APP__.getState().regression.result;
+                    return { ok: reg.ok, n: reg.sampleSize };
+                }"""
+            )
+            self.assertTrue(tx_state["ok"])
+            self.assertLess(tx_state["n"], baseline["n"])
         finally:
             context.close()
 

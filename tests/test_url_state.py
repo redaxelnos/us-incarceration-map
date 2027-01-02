@@ -210,6 +210,8 @@ class UrlStatePersistenceTest(unittest.TestCase):
                 "programs",
                 "minPrea",
                 "verification",
+                "regOutcome",
+                "regSe",
             ):
                 self.assertNotIn(key, qs_after_filter_reset)
             # Viewport should still be persisted until map view is reset.
@@ -575,6 +577,70 @@ class UrlStatePersistenceTest(unittest.TestCase):
             self.assertGreater(result["filteredCount"], 0)
             self.assertTrue(result["emptyStateHidden"])
             self.assertEqual(parse_qs(urlparse(page.url).query).get("facility"), [picked_id])
+        finally:
+            context.close()
+
+
+    def test_regression_controls_url_round_trip_reset_and_invalid_fallback(self) -> None:
+        context, page = self._new_page()
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            self._wait_for_app_ready(page)
+
+            # Default model settings should omit regOutcome and regSe from the URL.
+            qs_default = parse_qs(urlparse(page.url).query)
+            self.assertNotIn("regOutcome", qs_default)
+            self.assertNotIn("regSe", qs_default)
+
+            # Switch outcome to log and SE to classical OLS; verify URL sync.
+            page.select_option("#regression-outcome-select", "log")
+            page.select_option("#regression-se-select", "ols")
+            current_url = page.url
+            qs = parse_qs(urlparse(current_url).query)
+            self.assertEqual(qs.get("regOutcome"), ["log"])
+            self.assertEqual(qs.get("regSe"), ["ols"])
+
+            # Restore in a fresh page.
+            page2 = context.new_page()
+            page2.route("**://server.arcgisonline.com/**", lambda route: route.abort())
+            page2.route("**://tile.openstreetmap.org/**", lambda route: route.abort())
+            page2.goto(current_url, wait_until="domcontentloaded")
+            self._wait_for_app_ready(page2)
+            restored = page2.evaluate(
+                """() => {
+                    const reg = window.__US_INCARCERATION_APP__.getState().regression;
+                    return {
+                        outcome: reg.outcome,
+                        seType: reg.seType,
+                        outcomeSelect: document.getElementById('regression-outcome-select').value,
+                        seSelect: document.getElementById('regression-se-select').value,
+                    };
+                }"""
+            )
+            self.assertEqual(restored["outcome"], "log")
+            self.assertEqual(restored["seType"], "ols")
+            self.assertEqual(restored["outcomeSelect"], "log")
+            self.assertEqual(restored["seSelect"], "ols")
+
+            # Reset filters restores default linear + HC3 and omits params.
+            page2.click("#reset-filters-btn")
+            qs_reset = parse_qs(urlparse(page2.url).query)
+            self.assertNotIn("regOutcome", qs_reset)
+            self.assertNotIn("regSe", qs_reset)
+
+            # Invalid regression query params fall back cleanly to linear + HC3.
+            page2.goto(
+                f"{self.base_url}?regOutcome=invalid&regSe=bogus",
+                wait_until="domcontentloaded",
+            )
+            self._wait_for_app_ready(page2)
+            fallback = page2.evaluate(
+                """() => {
+                    const reg = window.__US_INCARCERATION_APP__.getState().regression;
+                    return { outcome: reg.outcome, seType: reg.seType };
+                }"""
+            )
+            self.assertEqual(fallback, {"outcome": "linear", "seType": "hc3"})
         finally:
             context.close()
 

@@ -89,8 +89,14 @@ class FactSheetGeneratorTest(unittest.TestCase):
             self.assertIn(MANIFEST["dataset_sha256"], paper_text)
             self.assertIn("BJS CSFCF", paper_text)
             self.assertIn("PREA Audits", paper_text)
-            self.assertIn("n = 437", paper_text)
-            self.assertIn("-1.82", paper_text)
+            self.assertIn(f"n = {MANIFEST['regression_sample_size']}", paper_text)
+            psych_coef = next(
+                c["coefficient"]
+                for c in MANIFEST["published_model_coefficients"]
+                if c.get("key") == "psychiatric_unit" or c.get("factor") == "Mental Health Unit"
+            )
+            self.assertIn(f"{psych_coef:.2f}", paper_text)
+            self.assertIn("Live client-side OLS", paper_text)
             self.assertIn("139 unmatched facilities", paper_text)
 
             # Close via Escape and verify focus returns to toolbar trigger
