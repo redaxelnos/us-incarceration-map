@@ -7,10 +7,13 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -124,6 +127,159 @@ class DocsAndMetadataTest(unittest.TestCase):
         self.assertEqual(payload["method"], "api")
         self.assertEqual(payload["homepage"], "https://redaxelnos.github.io/us-incarceration-map/")
         self.assertEqual(len(payload["topics"]), 6)
+
+    def test_check_homepage_reachability_accepts_2xx_and_3xx(self) -> None:
+        class _FakeResponse:
+            def __init__(self, status: int) -> None:
+                self.status = status
+
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        fake_opener = mock.MagicMock()
+        fake_opener.open.return_value = _FakeResponse(200)
+        with mock.patch.object(
+            sync_github_metadata.urllib.request, "build_opener", return_value=fake_opener
+        ):
+            self.assertEqual(
+                sync_github_metadata.check_homepage_reachability("https://example.com"), 200
+            )
+
+        fake_opener.open.side_effect = urllib.error.HTTPError(
+            "https://example.com", 302, "Found", {}, io.BytesIO(b"")
+        )
+        with mock.patch.object(
+            sync_github_metadata.urllib.request, "build_opener", return_value=fake_opener
+        ):
+            self.assertEqual(
+                sync_github_metadata.check_homepage_reachability("https://example.com"), 302
+            )
+
+    def test_check_homepage_reachability_falls_back_to_get_on_405(self) -> None:
+        class _FakeResponse:
+            def __init__(self, status: int) -> None:
+                self.status = status
+
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        methods_seen: list[str] = []
+
+        def fake_open(req: Any, timeout: float = 15.0) -> _FakeResponse:
+            methods_seen.append(req.get_method())
+            if req.get_method() == "HEAD":
+                raise urllib.error.HTTPError(
+                    req.full_url, 405, "Method Not Allowed", {}, io.BytesIO(b"")
+                )
+            return _FakeResponse(200)
+
+        fake_opener = mock.MagicMock()
+        fake_opener.open.side_effect = fake_open
+        with mock.patch.object(
+            sync_github_metadata.urllib.request, "build_opener", return_value=fake_opener
+        ):
+            self.assertEqual(
+                sync_github_metadata.check_homepage_reachability("https://example.com"), 200
+            )
+        self.assertEqual(methods_seen, ["HEAD", "GET"])
+
+    def test_check_homepage_reachability_rejects_4xx_and_network_errors(self) -> None:
+        fake_opener = mock.MagicMock()
+        fake_opener.open.side_effect = urllib.error.HTTPError(
+            "https://example.com", 404, "Not Found", {}, io.BytesIO(b"")
+        )
+        with (
+            mock.patch.object(
+                sync_github_metadata.urllib.request, "build_opener", return_value=fake_opener
+            ),
+            self.assertRaisesRegex(RuntimeError, "HTTP 404"),
+        ):
+            sync_github_metadata.check_homepage_reachability("https://example.com")
+
+        fake_opener.open.side_effect = urllib.error.URLError("DNS lookup failed")
+        with (
+            mock.patch.object(
+                sync_github_metadata.urllib.request, "build_opener", return_value=fake_opener
+            ),
+            self.assertRaisesRegex(RuntimeError, "unreachable"),
+        ):
+            sync_github_metadata.check_homepage_reachability("https://example.com")
+
+    def test_sync_script_check_homepage_flag_behavior(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _write_valid_fixture(tmp_path)
+            buf = io.StringIO()
+            with (
+                mock.patch.object(
+                    sync_github_metadata, "check_homepage_reachability", return_value=200
+                ) as mock_check,
+                contextlib.redirect_stdout(buf),
+            ):
+                exit_code = sync_github_metadata.main(
+                    [
+                        "--repo-root",
+                        str(tmp_path),
+                        "--repo",
+                        "redaxelnos/us-incarceration-map",
+                        "--check-homepage",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(exit_code, 0)
+            mock_check.assert_called_once_with("https://example.github.io/sample/")
+
+            (tmp_path / "portfolio-metadata.json").write_text(
+                json.dumps(
+                    {
+                        "description": "Sample portfolio repository.",
+                        "topics": ["javascript", "leaflet", "geospatial"],
+                        "homepage_url": "",
+                        "entrypoint": "index.html",
+                        "live_demo_status": "pending_deployment",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(sync_github_metadata, "check_homepage_reachability") as mock_skip,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                skip_code = sync_github_metadata.main(
+                    [
+                        "--repo-root",
+                        str(tmp_path),
+                        "--repo",
+                        "redaxelnos/us-incarceration-map",
+                        "--check-homepage",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(skip_code, 0)
+            mock_skip.assert_not_called()
+
+    def test_sync_metadata_workflow_uses_github_app_token_and_broadened_paths(self) -> None:
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "sync-metadata.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIsNone(re.search(r"^\s*contents:\s*write\b", wf_text, re.MULTILINE))
+        self.assertIn(
+            "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e", wf_text
+        )
+        self.assertIn("vars.DATA_REFRESH_APP_ID", wf_text)
+        self.assertIn("secrets.DATA_REFRESH_APP_PRIVATE_KEY", wf_text)
+        self.assertIn("permission-administration: write", wf_text)
+        self.assertIn("secrets.METADATA_SYNC_TOKEN", wf_text)
+        self.assertIn('"portfolio-metadata.json"', wf_text)
+        self.assertIn('".github/workflows/sync-metadata.yml"', wf_text)
+        self.assertIn('"scripts/sync_github_metadata.py"', wf_text)
+        self.assertIn("workflow_dispatch:", wf_text)
 
 
 if __name__ == "__main__":
