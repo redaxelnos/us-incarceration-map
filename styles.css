@@ -1110,22 +1110,100 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 8px 12px;
+  width: fit-content;
+  max-width: calc(100% - 176px);
   background: rgba(23, 31, 51, 0.94);
   backdrop-filter: blur(10px);
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius-lg);
-  padding: 9px 14px;
+  padding: 8px 14px;
   box-shadow: var(--shadow-lg);
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--on-surface);
 }
 
-.legend-item {
+.map-legend.is-light-basemap {
+  background: rgba(248, 250, 252, 0.95);
+  border-color: rgba(15, 23, 42, 0.22);
+  color: #0f172a;
+}
+
+.map-legend.is-light-basemap .legend-control {
+  border-right-color: rgba(15, 23, 42, 0.18);
+}
+
+.map-legend.is-light-basemap .legend-control-label,
+.map-legend.is-light-basemap .legend-swatch-count,
+.map-legend.is-light-basemap .legend-size {
+  color: #334155;
+}
+
+.map-legend.is-light-basemap .legend-size {
+  border-left-color: rgba(15, 23, 42, 0.18);
+}
+
+.map-legend.is-light-basemap .legend-ring {
+  border-color: #475569;
+}
+
+.map-legend.is-light-basemap .legend-select {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.25);
+  color: #0f172a;
+}
+
+.legend-control {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  padding-right: 12px;
+  border-right: 1px solid var(--outline-variant);
+}
+
+.legend-control-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+.legend-select {
+  background: var(--surface-lowest);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-md);
+  padding: 4px 8px;
+  color: var(--on-surface);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.legend-select:focus {
+  outline: none;
+  border-color: var(--primary-container);
+  box-shadow: 0 0 0 2px rgba(77, 142, 255, 0.35);
+}
+
+.legend-swatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.legend-swatch-count {
+  color: var(--on-surface-variant);
+  font-size: 0.7rem;
 }
 
 .legend-dot {
@@ -1133,12 +1211,28 @@ body {
   height: 11px;
   border-radius: 999px;
   display: inline-block;
+  flex-shrink: 0;
+  background: var(--swatch-fill, var(--primary-container));
+  box-shadow: 0 0 0 1.5px var(--swatch-stroke, rgba(218, 226, 253, 0.9));
+}
+
+.legend-dot-dashed {
+  outline: 2px dashed var(--swatch-ring, var(--swatch-stroke, var(--amber-ring)));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px var(--swatch-stroke, var(--amber-ring));
+}
+
+.legend-dot-dotted {
+  outline: 1.5px dotted var(--swatch-stroke, #cbd5e1);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .legend-dot-high {
   background: var(--tertiary-container);
   outline: 2px dashed var(--amber-ring);
   outline-offset: 2px;
+  box-shadow: none;
 }
 
 .legend-dot-standard {
@@ -1150,6 +1244,7 @@ body {
   background: #64748b;
   outline: 1.5px dotted #cbd5e1;
   outline-offset: 1px;
+  box-shadow: none;
 }
 
 .legend-size {
@@ -1576,6 +1671,13 @@ body {
 .tooltip-title {
   font-weight: 600;
   color: var(--on-surface);
+  margin-bottom: 2px;
+}
+
+.tooltip-metric-highlight {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #f8fafc;
   margin-bottom: 2px;
 }
 
@@ -2591,10 +2693,21 @@ body {
 
   .map-legend {
     left: 16px;
+    right: 64px;
     bottom: 14px;
-    gap: 10px;
+    max-width: calc(100% - 80px);
+    gap: 8px 10px;
     padding: 8px 11px;
     font-size: 0.6875rem;
+  }
+
+  .legend-control {
+    padding-right: 8px;
+  }
+
+  .legend-select {
+    font-size: 0.6875rem;
+    padding: 3px 6px;
   }
 
   .legend-size {
@@ -2707,9 +2820,15 @@ body {
     left: 10px;
     right: 10px;
     bottom: 24px;
+    max-width: calc(100% - 20px);
     padding: 7px 10px;
-    gap: 8px;
+    gap: 6px 8px;
     font-size: 0.6875rem;
+  }
+
+  .legend-control {
+    padding-right: 0;
+    border-right: none;
   }
 
   .legend-size {
