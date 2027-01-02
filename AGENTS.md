@@ -77,6 +77,12 @@ ruff format .
 gh api repos/redaxelnos/us-incarceration-map/pages --jq .build_type
 ```
 
+- If GitHub Pages is still set to `"legacy"` (or is ever reverted), switch it to `"workflow"` mode with repository admin permissions:
+
+```bash
+gh api -X PUT repos/redaxelnos/us-incarceration-map/pages -f build_type=workflow
+```
+
 ## Automated Data-Refresh Pull Requests
 
 - `.github/workflows/data-refresh.yml` opens or updates pull requests on branch `automated/data-refresh` for `data/data_manifest.json` provenance updates.
@@ -89,8 +95,3 @@ gh workflow run data-refresh.yml --ref main
 ```
 
 - **CI trigger note**: Pull requests created with the default `GITHUB_TOKEN` do not automatically trigger `.github/workflows/ci.yml`. If a refresh PR is opened with `GITHUB_TOKEN`, close and reopen the PR or push a follow-up/empty commit to run `ci.yml` before merging (PRs opened with the configured GitHub App token trigger `ci.yml` automatically).
-- If GitHub Pages is still set to `"legacy"` (or is ever reverted), switch it to `"workflow"` mode with repository admin permissions:
-
-```bash
-gh api -X PUT repos/redaxelnos/us-incarceration-map/pages -f build_type=workflow
-```

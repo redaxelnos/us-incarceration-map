@@ -178,6 +178,7 @@ jobs:
         self.assertIn("retention-days: 7", wf_text)
         self.assertIn("data/data_manifest.json", wf_text)
         self.assertLess(wf_text.index(pr_pin), wf_text.index(upload_pin))
+
     def test_deploy_pages_workflow_enforces_workflow_mode_guard_and_python_311(self) -> None:
         wf_text = (WORKFLOWS_DIR / "deploy-pages.yml").read_text(encoding="utf-8")
 
