@@ -149,6 +149,7 @@
     filteredMetrics: null,
     stateRollups: [],
     activeFacilityId: null,
+    isSelectingFacility: false,
     compareIds: [],
     drawerOpen: false,
     factSheet: {
@@ -1853,13 +1854,24 @@
       }
     });
 
-    map.on("popupclose", () => {
+    map.on("popupclose", (e) => {
       if (
         state.keyboardFocusFacilityId !== null &&
         (!state.filtered.length ||
           !state.filtered.some((f) => f.id === state.keyboardFocusFacilityId))
       ) {
         clearKeyboardMarkerFocus();
+      }
+      const closedMarker = e && e.popup ? e.popup._source : null;
+      const activeMarker =
+        state.activeFacilityId !== null ? state.markerById.get(state.activeFacilityId) : null;
+      if (
+        !state.isSelectingFacility &&
+        state.activeFacilityId !== null &&
+        activeMarker &&
+        closedMarker === activeMarker
+      ) {
+        clearFacilitySelection({ closePopup: false, syncUrl: true });
       }
       if (state.overlayFocusManager) {
         state.overlayFocusManager.restorePopupTriggerFocus();
@@ -3476,6 +3488,25 @@
       .join("");
   }
 
+  function clearFacilitySelection({ closePopup = false, syncUrl = true } = {}) {
+    state.activeFacilityId = null;
+
+    const tbodyEl = document.getElementById("facility-tbody");
+    if (tbodyEl) {
+      tbodyEl.querySelectorAll("tr.active-row").forEach((row) => {
+        row.classList.remove("active-row");
+      });
+    }
+
+    if (closePopup && state.map) {
+      state.map.closePopup();
+    }
+
+    if (syncUrl) {
+      syncUrlState();
+    }
+  }
+
   function selectFacility(id, options) {
     const opts = Object.assign(
       { panMap: true, openPopup: true, scrollRow: false, syncUrl: true },
@@ -3484,55 +3515,63 @@
     const f = state.facilityById.get(id);
     if (!f) return;
 
-    state.activeFacilityId = id;
+    state.isSelectingFacility = true;
+    try {
+      state.activeFacilityId = id;
 
-    const tbodyEl = document.getElementById("facility-tbody");
-    if (tbodyEl) {
-      if (opts.scrollRow && state.drawerOpen) {
-        const controller = ensureTableVirtualController();
-        if (controller) {
-          controller.scrollToKey(id, { align: "center" });
-          renderTableWindow(true);
+      const tbodyEl = document.getElementById("facility-tbody");
+      if (tbodyEl) {
+        if (opts.scrollRow && state.drawerOpen) {
+          const controller = ensureTableVirtualController();
+          if (controller) {
+            controller.scrollToKey(id, { align: "center" });
+            renderTableWindow(true);
+          }
+        }
+        const prevActive = tbodyEl.querySelector("tr.active-row");
+        if (prevActive && prevActive.getAttribute("data-id") !== id) {
+          prevActive.classList.remove("active-row");
+        }
+        const nextActive = tbodyEl.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+        if (nextActive) {
+          nextActive.classList.add("active-row");
         }
       }
-      const prevActive = tbodyEl.querySelector("tr.active-row");
-      if (prevActive && prevActive.getAttribute("data-id") !== id) {
-        prevActive.classList.remove("active-row");
-      }
-      const nextActive = tbodyEl.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
-      if (nextActive) {
-        nextActive.classList.add("active-row");
-      }
-    }
 
-    const marker = state.markerById.get(id);
-    if (marker && state.map) {
-      const targetGroup = isUnmatchedFacility(f)
-        ? state.unmatchedLayer
-        : f.risk_tier === "high_stress"
-        ? state.highStressLayer
-        : state.standardLayer;
-      if ((opts.panMap || opts.openPopup) && !state.map.hasLayer(targetGroup)) {
-        targetGroup.addTo(state.map);
-      }
-      if (opts.panMap) {
-        const targetZoom = Math.max(state.map.getZoom(), 6);
-        state.map.setView([f.latitude, f.longitude], targetZoom, { animate: false });
+      const marker = state.markerById.get(id);
+      if (marker && state.map) {
+        const targetGroup = isUnmatchedFacility(f)
+          ? state.unmatchedLayer
+          : f.risk_tier === "high_stress"
+          ? state.highStressLayer
+          : state.standardLayer;
+        if ((opts.panMap || opts.openPopup) && !state.map.hasLayer(targetGroup)) {
+          targetGroup.addTo(state.map);
+        }
+        if (opts.panMap) {
+          const targetZoom = Math.max(state.map.getZoom(), 6);
+          state.map.setView([f.latitude, f.longitude], targetZoom, { animate: false });
+          if (opts.openPopup) {
+            const pt = state.map.project([f.latitude, f.longitude], targetZoom);
+            const mapHeight = state.map.getSize().y;
+            const filterBar = document.querySelector(".filter-bar");
+            const topClearance = filterBar ? filterBar.getBoundingClientRect().height + 24 : 24;
+            const desiredMarkerY = Math.min(
+              mapHeight - 44,
+              Math.max(mapHeight * 0.72, topClearance + 290)
+            );
+            const offsetY = desiredMarkerY - mapHeight / 2;
+            const offsetPt = L.point(pt.x, pt.y - Math.round(offsetY));
+            const targetLatLng = state.map.unproject(offsetPt, targetZoom);
+            state.map.setView(targetLatLng, targetZoom, { animate: false });
+          }
+        }
         if (opts.openPopup) {
-          const pt = state.map.project([f.latitude, f.longitude], targetZoom);
-          const mapHeight = state.map.getSize().y;
-          const filterBar = document.querySelector(".filter-bar");
-          const topClearance = filterBar ? filterBar.getBoundingClientRect().height + 24 : 24;
-          const desiredMarkerY = Math.min(mapHeight - 44, Math.max(mapHeight * 0.72, topClearance + 290));
-          const offsetY = desiredMarkerY - mapHeight / 2;
-          const offsetPt = L.point(pt.x, pt.y - Math.round(offsetY));
-          const targetLatLng = state.map.unproject(offsetPt, targetZoom);
-          state.map.setView(targetLatLng, targetZoom, { animate: false });
+          marker.openPopup();
         }
       }
-      if (opts.openPopup) {
-        marker.openPopup();
-      }
+    } finally {
+      state.isSelectingFacility = false;
     }
 
     if (opts.syncUrl) {
@@ -4122,8 +4161,7 @@
     }
   }
 
-  function applyFilters({ syncUrl = true } = {}) {
-    const query = state.filters.query.trim().toLowerCase();
+  function matchesNonQueryFilters(f, filters = state.filters) {
     const {
       verification,
       state: selectedState,
@@ -4133,57 +4171,61 @@
       minOccupancy,
       programs,
       minPrea,
-    } = state.filters;
+    } = filters;
 
+    const unmatched = isUnmatchedFacility(f);
+    if (verification === "verified" && (unmatched || isFlaggedDuplicate(f))) return false;
+    if (verification === "unmatched" && !unmatched) return false;
+    if (verification === "flagged" && !isFlaggedDuplicate(f)) return false;
+
+    if (selectedState !== "all" && f.state !== selectedState) return false;
+    if (tier !== "all") {
+      if (tier === "unmatched") {
+        if (!unmatched) return false;
+      } else if (unmatched || f.risk_tier !== tier) {
+        return false;
+      }
+    }
+    if (jurisdiction !== "all" && f.jurisdiction !== jurisdiction) return false;
+    if (psych === "yes" && (unmatched || !f.psychiatric_unit)) return false;
+    if (psych === "no" && (unmatched || f.psychiatric_unit)) return false;
+    if (minOccupancy > 0 && (unmatched || Number(f.occupancy) < minOccupancy)) return false;
+    if (programs !== "all" && (unmatched || Number(f.active_programs) !== Number(programs))) {
+      return false;
+    }
+    if (minPrea > 0 && (unmatched || f.prea_incidents < minPrea)) return false;
+
+    return true;
+  }
+
+  function applyFilters({ syncUrl = true } = {}) {
+    const query = state.filters.query.trim().toLowerCase();
     const filtered = [];
 
     for (const entry of state.facilityIndex) {
       const f = entry.facility;
-      let match = true;
+      if (!matchesNonQueryFilters(f, state.filters)) continue;
 
-      const unmatched = isUnmatchedFacility(f);
-      if (verification === "verified" && (unmatched || isFlaggedDuplicate(f))) match = false;
-      if (match && verification === "unmatched" && !unmatched) match = false;
-      if (match && verification === "flagged" && !isFlaggedDuplicate(f)) match = false;
-
-      if (match && query) {
+      if (query) {
         const matchName = entry.nameLower.includes(query);
         const matchState = entry.stateLower.includes(query);
         const matchJur = f.jurisdiction.toLowerCase().includes(query);
         const matchAbbr = f.stateAbbr.toLowerCase() === query;
         if (!matchName && !matchState && !matchJur && !matchAbbr) {
-          match = false;
+          continue;
         }
       }
-      if (match && selectedState !== "all" && f.state !== selectedState) match = false;
-      if (match && tier !== "all") {
-        if (tier === "unmatched") {
-          if (!unmatched) match = false;
-        } else if (unmatched || f.risk_tier !== tier) {
-          match = false;
-        }
-      }
-      if (match && jurisdiction !== "all" && f.jurisdiction !== jurisdiction) match = false;
-      if (match && psych === "yes" && (unmatched || !f.psychiatric_unit)) match = false;
-      if (match && psych === "no" && (unmatched || f.psychiatric_unit)) match = false;
-      if (match && minOccupancy > 0 && (unmatched || Number(f.occupancy) < minOccupancy)) {
-        match = false;
-      }
-      if (
-        match &&
-        programs !== "all" &&
-        (unmatched || Number(f.active_programs) !== Number(programs))
-      ) {
-        match = false;
-      }
-      if (match && minPrea > 0 && (unmatched || f.prea_incidents < minPrea)) match = false;
 
-      if (match) {
-        filtered.push(f);
-      }
+      filtered.push(f);
     }
 
     state.filtered = filtered;
+    if (
+      state.activeFacilityId !== null &&
+      !filtered.some((f) => f.id === state.activeFacilityId)
+    ) {
+      clearFacilitySelection({ closePopup: true, syncUrl: false });
+    }
     state.hasAppliedFilters = true;
     if (filtered.length === 0) {
       clearKeyboardMarkerFocus();
@@ -4283,51 +4325,12 @@
     if (!entry || !state.map) return;
 
     const searchInput = document.getElementById("search-input");
-    const dirSearchInput = document.getElementById("facility-search");
     if (searchInput) {
       searchInput.value = entry.facility.name;
     }
-    if (dirSearchInput) {
-      dirSearchInput.value = entry.facility.name;
-    }
     state.filters.query = entry.facility.name;
-    const selectedUnmatched = isUnmatchedFacility(entry.facility);
-    const selectedFlagged = isFlaggedDuplicate(entry.facility);
-    if (
-      (state.filters.verification === "verified" && (selectedUnmatched || selectedFlagged)) ||
-      (state.filters.verification === "unmatched" && !selectedUnmatched) ||
-      (state.filters.verification === "flagged" && !selectedFlagged)
-    ) {
-      state.filters.verification = "all";
-      const verificationSelect = document.getElementById("filter-verification");
-      if (verificationSelect) verificationSelect.value = "all";
-    }
     closeAutocomplete();
     flushSearchFilter();
-
-    // Ensure the selected facility's marker & layer group are visible on the map
-    if (!state.map.hasLayer(entry.layerGroup)) {
-      entry.layerGroup.addTo(state.map);
-    }
-    if (!entry.layerGroup.hasLayer(entry.hitMarker)) {
-      entry.layerGroup.addLayer(entry.visualMarker);
-      if (entry.outerRing) {
-        entry.layerGroup.addLayer(entry.outerRing);
-      }
-      entry.layerGroup.addLayer(entry.hitMarker);
-    }
-
-    const targetLatLng = L.latLng(entry.facility.latitude, entry.facility.longitude);
-    const targetZoom = Math.max(state.map.getZoom(), 9);
-
-    // Offset slightly upward so the popup opens cleanly below the floating filter bar
-    const filterBarEl = document.getElementById("facility-filter-bar");
-    const barHeight = filterBarEl ? filterBarEl.getBoundingClientRect().height : 0;
-    const projected = state.map.project(targetLatLng, targetZoom);
-    const offsetCenter = state.map.unproject(
-      projected.subtract([0, Math.round(barHeight * 0.45)]),
-      targetZoom
-    );
 
     if (state.overlayFocusManager) {
       state.overlayFocusManager.preparePopupFocus({
@@ -4339,20 +4342,12 @@
       state.shouldFocusPopup = true;
     }
 
-    const openSelectedPopup = () => {
-      entry.marker.openPopup();
-    };
-    const currentCenter = state.map.getCenter();
-    if (
-      currentCenter &&
-      currentCenter.distanceTo(offsetCenter) < 1 &&
-      state.map.getZoom() === targetZoom
-    ) {
-      openSelectedPopup();
-    } else {
-      state.map.once("moveend", openSelectedPopup);
-      state.map.flyTo(offsetCenter, targetZoom, { duration: 0.6 });
-    }
+    selectFacility(entry.facility.id, {
+      panMap: true,
+      openPopup: true,
+      scrollRow: true,
+      syncUrl: true,
+    });
   }
 
   function renderAutocomplete(rawQuery) {
@@ -4371,6 +4366,7 @@
     const stateMatches = [];
 
     for (const entry of state.facilityIndex) {
+      if (!matchesNonQueryFilters(entry.facility, state.filters)) continue;
       if (entry.nameLower.startsWith(query)) {
         prefixMatches.push(entry);
       } else if (entry.nameLower.includes(query)) {
@@ -5968,6 +5964,7 @@
       if (colorBySelect) colorBySelect.value = DEFAULT_COLOR_BY;
       applyMarkerStyles();
       closeAutocomplete();
+      clearFacilitySelection({ closePopup: true, syncUrl: false });
       flushSearchFilter();
     }
 
