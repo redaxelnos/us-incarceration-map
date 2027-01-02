@@ -78,7 +78,9 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
             "!window.__US_INCARCERATION_APP__.getState().isRestoringUrl)"
         )
 
-    def test_zero_verified_states_render_na_neutral_and_sort_last(self) -> None:
+    def test_zero_verified_and_mixed_states_render_dashes_badges_coverage_and_sort_last(
+        self,
+    ) -> None:
         context, page = self._new_page()
         try:
             page.goto(
@@ -94,9 +96,13 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
                     for (const r of rollups) byState[r.state] = r;
                     const rows = Array.from(document.querySelectorAll('#state-tbody tr[data-state]')).map((tr) => {
                         const cells = Array.from(tr.querySelectorAll('td'));
+                        const badge = cells[0].querySelector('.metric-unmatched-badge');
                         return {
                             state: tr.getAttribute('data-state'),
+                            columnCount: cells.length,
+                            badgeText: badge ? badge.textContent.trim() : null,
                             facilitiesText: cells[1].textContent.trim(),
+                            facilitiesTitle: cells[1].getAttribute('title') || '',
                             metrics: cells.slice(2, 8).map((td) => ({
                                 text: td.textContent.trim(),
                                 classes: Array.from(td.classList),
@@ -110,10 +116,58 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
             self.assertEqual(rollup_info["totalStates"], 46)
             rows_by_state = {row["state"]: row for row in rollup_info["rows"]}
 
+            # Verify coverageStatus distribution matches the dataset (5 unmatched, 30 partial, 11 verified).
+            status_counts = {"unmatched": 0, "partial": 0, "verified": 0}
+            for st, rollup in rollup_info["byState"].items():
+                status = rollup["coverageStatus"]
+                self.assertIn(status, status_counts)
+                status_counts[status] += 1
+                row = rows_by_state[st]
+                self.assertEqual(row["columnCount"], 9)
+
+                if status == "unmatched":
+                    self.assertIn(st, ZERO_VERIFIED_STATES)
+                    self.assertEqual(rollup["verifiedCount"], 0)
+                    self.assertEqual(rollup["unmatchedCount"], rollup["facilityCount"])
+                    self.assertEqual(row["badgeText"], "Unavailable")
+                    self.assertIn(f"0/{rollup['facilityCount']}", row["facilitiesText"])
+                    self.assertIn("0 verified", row["facilitiesTitle"])
+                elif status == "partial":
+                    self.assertGreater(rollup["verifiedCount"], 0)
+                    self.assertGreater(rollup["unmatchedCount"], 0)
+                    self.assertIsNone(row["badgeText"])
+                    self.assertIn(
+                        f"{rollup['verifiedCount']}/{rollup['facilityCount']}",
+                        row["facilitiesText"],
+                    )
+                    self.assertIn(
+                        f"{rollup['verifiedCount']} verified",
+                        row["facilitiesTitle"],
+                    )
+                else:
+                    self.assertEqual(rollup["verifiedCount"], rollup["facilityCount"])
+                    self.assertEqual(rollup["unmatchedCount"], 0)
+                    self.assertIsNone(row["badgeText"])
+                    self.assertEqual(row["facilitiesText"], str(rollup["facilityCount"]))
+
+            self.assertEqual(status_counts, {"unmatched": 5, "partial": 30, "verified": 11})
+
+            # Explicit mixed-state check for Georgia (2 verified of 10 mapped).
+            georgia = rollup_info["byState"]["GEORGIA"]
+            self.assertEqual(georgia["facilityCount"], 10)
+            self.assertEqual(georgia["verifiedCount"], 2)
+            self.assertEqual(georgia["unmatchedCount"], 8)
+            self.assertEqual(georgia["coverageStatus"], "partial")
+            self.assertIn("2/10", rows_by_state["GEORGIA"]["facilitiesText"])
+            self.assertIn(
+                "2 verified, 8 unmatched of 10 mapped", rows_by_state["GEORGIA"]["facilitiesTitle"]
+            )
+
             for st in ZERO_VERIFIED_STATES:
                 rollup = rollup_info["byState"][st]
                 self.assertEqual(rollup["verifiedCount"], 0)
                 self.assertEqual(rollup["unmatchedCount"], rollup["facilityCount"])
+                self.assertEqual(rollup["coverageStatus"], "unmatched")
                 for key in (
                     "totalPopulation",
                     "weightedOccupancy",
@@ -126,9 +180,13 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
                     self.assertIsNone(rollup[key], f"{st}.{key} should be null")
 
                 row = rows_by_state[st]
-                self.assertIn("(0 verified)", row["facilitiesText"])
+                self.assertEqual(row["badgeText"], "Unavailable")
                 for idx, cell in enumerate(row["metrics"]):
-                    self.assertEqual(cell["text"], "N/A", f"{st} metric cell {idx} should be N/A")
+                    self.assertEqual(
+                        cell["text"], "\u2014", f"{st} metric cell {idx} should be em-dash"
+                    )
+                    self.assertNotIn("0.00", cell["text"])
+                    self.assertNotIn("-1.09", cell["text"])
                     self.assertIn("delta-neutral", cell["classes"])
                     self.assertNotIn("delta-lower", cell["classes"])
                     self.assertNotIn("delta-higher", cell["classes"])
@@ -148,10 +206,25 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
                         ZERO_VERIFIED_STATES,
                         f"Zero-verified states must sort last for {sort_key}",
                     )
+
+            # Verify state and facilityCount remain sortable across all rows (including zero-verified states).
+            page.locator('#state-table thead th[data-state-sort="state"]').click()
+            state_sorted = page.evaluate(
+                "() => Array.from(document.querySelectorAll('#state-tbody tr[data-state]'))"
+                ".map((tr) => tr.getAttribute('data-state'))"
+            )
+            self.assertEqual(state_sorted, sorted(state_sorted))
+            self.assertNotEqual(set(state_sorted[-5:]), ZERO_VERIFIED_STATES)
+
+            page.locator('#state-table thead th[data-state-sort="facilityCount"]').click()
+            fac_counts = page.evaluate(
+                "() => window.__US_INCARCERATION_APP__.getSortedStateRollups().map((r) => r.facilityCount)"
+            )
+            self.assertEqual(fac_counts, sorted(fac_counts, reverse=True))
         finally:
             context.close()
 
-    def test_state_summary_csv_includes_verified_unmatched_and_na(self) -> None:
+    def test_state_summary_csv_includes_coverage_status_and_blank_null_metrics(self) -> None:
         context, page = self._new_page()
         try:
             page.goto(
@@ -171,6 +244,7 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
             self.assertIsNotNone(reader.fieldnames)
             self.assertIn("Verified Facilities", reader.fieldnames)
             self.assertIn("Unmatched Facilities", reader.fieldnames)
+            self.assertIn("Coverage Status", reader.fieldnames)
 
             rows = list(reader)
             self.assertEqual(len(rows), 46)
@@ -185,25 +259,40 @@ class StateRollupsAndProvenanceTest(unittest.TestCase):
                 "Delta vs National Baseline",
             )
             zero_verified_seen = set()
+            georgia_row = None
             for row in rows:
                 mapped = int(row["Mapped Facilities"])
                 verified = int(row["Verified Facilities"])
                 unmatched = int(row["Unmatched Facilities"])
+                coverage_status = row["Coverage Status"]
                 self.assertEqual(verified + unmatched, mapped)
 
                 state_upper = row["State"].upper()
+                if state_upper == "GEORGIA":
+                    georgia_row = row
+
                 if state_upper in ZERO_VERIFIED_STATES:
                     zero_verified_seen.add(state_upper)
                     self.assertEqual(verified, 0)
                     self.assertEqual(unmatched, mapped)
+                    self.assertEqual(coverage_status, "unmatched")
                     for col in metric_cols:
-                        self.assertEqual(row[col], "N/A", f"CSV {state_upper} {col} should be N/A")
+                        self.assertEqual(row[col], "", f"CSV {state_upper} {col} should be blank")
                 else:
                     self.assertGreater(verified, 0)
+                    expected_status = "partial" if unmatched > 0 else "verified"
+                    self.assertEqual(coverage_status, expected_status)
                     for col in metric_cols:
+                        self.assertNotEqual(row[col], "")
                         self.assertNotEqual(row[col], "N/A")
+                        float(row[col])
 
             self.assertEqual(zero_verified_seen, ZERO_VERIFIED_STATES)
+            self.assertIsNotNone(georgia_row)
+            self.assertEqual(georgia_row["Mapped Facilities"], "10")
+            self.assertEqual(georgia_row["Verified Facilities"], "2")
+            self.assertEqual(georgia_row["Unmatched Facilities"], "8")
+            self.assertEqual(georgia_row["Coverage Status"], "partial")
         finally:
             context.close()
 

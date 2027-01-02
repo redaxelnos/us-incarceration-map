@@ -1247,12 +1247,19 @@
     for (const bucket of grouped.values()) {
       const metrics = computeAggregateMetrics(bucket.facilities);
       const hasVerified = metrics.verifiedCount > 0;
+      const coverageStatus =
+        metrics.verifiedCount === 0
+          ? "unmatched"
+          : metrics.unmatchedCount > 0
+            ? "partial"
+            : "verified";
       rollups.push({
         state: bucket.state,
         stateAbbr: bucket.stateAbbr,
         facilityCount: metrics.facilityCount,
         verifiedCount: metrics.verifiedCount,
         unmatchedCount: metrics.unmatchedCount,
+        coverageStatus,
         totalPopulation: hasVerified ? metrics.totalPopulation : null,
         weightedOccupancy: hasVerified ? metrics.weightedOccupancy : null,
         highStressCount: hasVerified ? metrics.highStressCount : null,
@@ -3854,37 +3861,40 @@
             : "";
         const facilitiesCellHtml =
           unmatchedCount > 0
-            ? `${formatNumber(s.facilityCount)} <span class="state-coverage-note">(${formatNumber(verifiedCount)} verified)</span>`
+            ? `${formatNumber(verifiedCount)}/${formatNumber(s.facilityCount)} <span class="state-coverage-note">verified</span>`
             : formatNumber(s.facilityCount);
+        const unmatchedBadgeHtml = !hasVerified
+          ? '<span class="metric-unmatched-badge" title="Metrics unavailable: no verified composite BJS CSFCF/PREA matches in this state.">Unavailable</span>'
+          : "";
 
         const popCell =
           hasVerified && s.totalPopulation !== null && s.totalPopulation !== undefined
             ? `<td class="num">${formatNumber(s.totalPopulation)}</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
         const occCell =
           hasVerified && s.weightedOccupancy !== null && s.weightedOccupancy !== undefined
             ? `<td class="num">${formatFixed1(s.weightedOccupancy)}%</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
         const highStressCell =
           hasVerified && s.highStressShare !== null && s.highStressShare !== undefined
             ? `<td class="num">${formatFixed1(s.highStressShare)}%</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
         const preaCell =
           hasVerified && s.totalPrea !== null && s.totalPrea !== undefined
             ? `<td class="num">${formatNumber(s.totalPrea)}</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
         const preaRateCell =
           hasVerified && s.preaRate !== null && s.preaRate !== undefined
             ? `<td class="num${rateClass}">${formatFixed2(s.preaRate)}</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
         const deltaCell =
           hasVerified && s.rateDelta !== null && s.rateDelta !== undefined
             ? `<td class="num ${deltaClass}">${formatSignedFixed2(s.rateDelta)}</td>`
-            : '<td class="num delta-neutral">N/A</td>';
+            : '<td class="num delta-neutral">\u2014</td>';
 
         rowsHtml[i] =
           `<tr data-state="${escapeHtml(s.state)}" tabindex="0"${isSelectedState ? ' class="active-row"' : ""} title="Filter facilities to ${escapeHtml(displayName)}">` +
-          `<td class="cell-facility">${escapeHtml(displayName)} <span class="state-abbr-pill">${escapeHtml(s.stateAbbr)}</span></td>` +
+          `<td class="cell-facility">${escapeHtml(displayName)} <span class="state-abbr-pill">${escapeHtml(s.stateAbbr)}</span>${unmatchedBadgeHtml}</td>` +
           `<td class="num"${coverageTitle}>${facilitiesCellHtml}</td>` +
           popCell +
           occCell +
@@ -4528,6 +4538,7 @@
       "Mapped Facilities",
       "Verified Facilities",
       "Unmatched Facilities",
+      "Coverage Status",
       "Total Inmates",
       "Weighted Occupancy (%)",
       "High Stress Facilities",
@@ -4557,6 +4568,14 @@
         typeof s.unmatchedCount === "number"
           ? s.unmatchedCount
           : Math.max(0, (Number(s.facilityCount) || 0) - verifiedCount);
+      const coverageStatus =
+        typeof s.coverageStatus === "string" && s.coverageStatus
+          ? s.coverageStatus
+          : verifiedCount === 0
+            ? "unmatched"
+            : unmatchedCount > 0
+              ? "partial"
+              : "verified";
 
       lines.push(
         [
@@ -4565,25 +4584,26 @@
           s.facilityCount,
           verifiedCount,
           unmatchedCount,
+          coverageStatus,
           hasVerified && s.totalPopulation !== null && s.totalPopulation !== undefined
             ? s.totalPopulation
-            : "N/A",
+            : "",
           hasVerified && s.weightedOccupancy !== null && s.weightedOccupancy !== undefined
             ? formatFixed1(s.weightedOccupancy)
-            : "N/A",
+            : "",
           hasVerified && s.highStressCount !== null && s.highStressCount !== undefined
             ? s.highStressCount
-            : "N/A",
+            : "",
           hasVerified && s.highStressShare !== null && s.highStressShare !== undefined
             ? formatFixed1(s.highStressShare)
-            : "N/A",
-          hasVerified && s.totalPrea !== null && s.totalPrea !== undefined ? s.totalPrea : "N/A",
+            : "",
+          hasVerified && s.totalPrea !== null && s.totalPrea !== undefined ? s.totalPrea : "",
           hasVerified && s.preaRate !== null && s.preaRate !== undefined
             ? formatFixed2(s.preaRate)
-            : "N/A",
+            : "",
           hasVerified && s.rateDelta !== null && s.rateDelta !== undefined
             ? formatSignedFixed2(s.rateDelta)
-            : "N/A",
+            : "",
           scopeNote,
         ]
           .map(csvEscape)
