@@ -139,6 +139,14 @@
     activeFacilityId: null,
     compareIds: [],
     drawerOpen: false,
+    factSheet: {
+      isOpen: false,
+      scope: "filtered",
+      stateName: null,
+      facilityId: null,
+      triggerEl: null,
+      currentModel: null,
+    },
     tableDirty: false,
     renderTableCount: 0,
     tableWindow: { start: -1, end: -1 },
@@ -781,6 +789,37 @@
     }
 
     function handleGlobalKeydown(e) {
+      if (state.factSheet && state.factSheet.isOpen) {
+        const fsModal = document.getElementById("fact-sheet-modal");
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeFactSheet({ restoreFocus: true });
+          return;
+        }
+        if (e.key === "Tab" && fsModal) {
+          const focusables = getFocusableElements(fsModal);
+          if (!focusables.length) {
+            e.preventDefault();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (!fsModal.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+            return;
+          }
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+          return;
+        }
+      }
+
       const panel = document.getElementById("narrative-panel");
       // 1. Focus trap for modal mobile narrative drawer (also acts as fallback when inert is unsupported)
       if (e.key === "Tab" && modalActive && panel && !panel.classList.contains("is-collapsed")) {
@@ -1907,6 +1946,22 @@
             <span>Source: BJS Census (CSFCF) &amp; PREA</span>
             <span>Unmatched Record</span>
           </div>
+          <div class="popup-actions">
+            <button
+              type="button"
+              class="popup-fact-sheet-btn"
+              data-fact-sheet-facility="${escapeHtml(facility.id)}"
+              aria-label="Open printable fact sheet for ${escapeHtml(formatTitleCase(facility.name))}"
+            >
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>Fact Sheet</span>
+            </button>
+          </div>
           <div class="popup-glossary">
             <strong>PREA:</strong> Prison Rape Elimination Act &middot;
             <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State &amp; Federal Adult Correctional Facilities
@@ -1986,6 +2041,22 @@
         <div class="popup-source-note">
           <span>Source: BJS Census (CSFCF) &amp; PREA</span>
           <span>${isHigh ? "High Stress Tier" : "Standard Tier"}</span>
+        </div>
+        <div class="popup-actions">
+          <button
+            type="button"
+            class="popup-fact-sheet-btn"
+            data-fact-sheet-facility="${escapeHtml(facility.id)}"
+            aria-label="Open printable fact sheet for ${escapeHtml(formatTitleCase(facility.name))}"
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+            <span>Fact Sheet</span>
+          </button>
         </div>
         <div class="popup-glossary">
           <strong>PREA:</strong> Prison Rape Elimination Act &middot;
@@ -3274,7 +3345,7 @@
           preaCell +
           preaRateCell +
           deltaCell +
-          `<td class="col-action"><button type="button" class="state-drill-btn" data-state-drill="${escapeHtml(s.state)}" aria-label="Filter to ${escapeHtml(displayName)}">View</button></td>` +
+          `<td class="col-action"><div class="state-row-actions"><button type="button" class="state-drill-btn" data-state-drill="${escapeHtml(s.state)}" aria-label="Filter to ${escapeHtml(displayName)}">View</button><button type="button" class="state-fact-sheet-btn" data-state-fact-sheet="${escapeHtml(s.state)}" aria-label="Open fact sheet for ${escapeHtml(displayName)}">Fact Sheet</button></div></td>` +
           "</tr>";
       }
       tbodyEl.innerHTML = rowsHtml.join("");
@@ -4022,6 +4093,1096 @@
     );
   }
 
+  /* ==========================================================================
+     Client-Side Printable Fact Sheet Generator
+     ========================================================================== */
+
+  function formatManifestDate(isoDate) {
+    if (!isoDate) return "Unverified";
+    const parts = String(isoDate).split("-");
+    if (parts.length !== 3) return String(isoDate);
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1;
+    const day = Number(parts[2]);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+      return String(isoDate);
+    }
+    const dt = new Date(Date.UTC(year, month, day));
+    if (Number.isNaN(dt.getTime())) return String(isoDate);
+    return dt.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  }
+
+  function getFactSheetDeltaClass(delta) {
+    if (delta === null || delta === undefined || !Number.isFinite(delta)) {
+      return "fs-delta-neutral";
+    }
+    if (delta > 0.005) return "fs-delta-higher";
+    if (delta < -0.005) return "fs-delta-lower";
+    return "fs-delta-neutral";
+  }
+
+  function getFactSheetCandidateState(overrideState) {
+    if (overrideState && overrideState !== "all") return overrideState;
+    if (state.factSheet.stateName && state.factSheet.stateName !== "all") {
+      return state.factSheet.stateName;
+    }
+    if (state.filters.state && state.filters.state !== "all") {
+      return state.filters.state;
+    }
+    const fac = getFactSheetCandidateFacility();
+    return fac && fac.state ? fac.state : null;
+  }
+
+  function getFactSheetCandidateFacility(overrideId) {
+    const id = overrideId || state.factSheet.facilityId || state.activeFacilityId;
+    return id ? state.facilityById.get(id) || null : null;
+  }
+
+  function rankFacilitiesForFactSheet(facilities) {
+    return facilities.slice().sort((a, b) => {
+      const aUnmatched = isUnmatchedFacility(a);
+      const bUnmatched = isUnmatchedFacility(b);
+      if (aUnmatched !== bUnmatched) return aUnmatched ? 1 : -1;
+      if (!aUnmatched && !bUnmatched) {
+        const aHigh = a.risk_tier === "high_stress" ? 1 : 0;
+        const bHigh = b.risk_tier === "high_stress" ? 1 : 0;
+        if (aHigh !== bHigh) return bHigh - aHigh;
+        const aRate = Number(a.prea_rate) || 0;
+        const bRate = Number(b.prea_rate) || 0;
+        if (Math.abs(aRate - bRate) > 0.001) return bRate - aRate;
+        const aOcc = Number(a.occupancy) || 0;
+        const bOcc = Number(b.occupancy) || 0;
+        if (Math.abs(aOcc - bOcc) > 0.01) return bOcc - aOcc;
+      }
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }
+
+  function buildFactSheetShareUrl(scope, targetState, targetFacility) {
+    const base = window.location.href.split("?")[0].split("#")[0];
+    if (scope === "facility" && targetFacility) {
+      return buildShareUrl(targetFacility.id);
+    }
+    if (scope === "state" && targetState) {
+      const params = buildUrlParams();
+      params.set("state", targetState);
+      const qs = params.toString();
+      return qs ? `${base}?${qs}` : base;
+    }
+    return buildShareUrl();
+  }
+
+  function buildFactSheetDataQualityNotes(facilities, scopeLabel) {
+    const notes = [];
+    let unmatchedCount = 0;
+    let flaggedCount = 0;
+    const collisionGroups = new Set();
+
+    for (const f of facilities) {
+      if (isUnmatchedFacility(f)) {
+        unmatchedCount += 1;
+      } else if (isFlaggedDuplicate(f)) {
+        flaggedCount += 1;
+        if (f.collision_group_id) collisionGroups.add(f.collision_group_id);
+      }
+    }
+
+    if (unmatchedCount > 0) {
+      const unit = unmatchedCount === 1 ? "facility" : "facilities";
+      notes.push(
+        `${formatNumber(unmatchedCount)} unmatched ${unit} in ${scopeLabel} ${
+          unmatchedCount === 1 ? "has" : "have"
+        } withheld metrics because no verified composite (name, state, jurisdiction) upstream BJS CSFCF & PREA match exists; unmatched records are excluded from population-weighted rate calculations.`
+      );
+    }
+
+    if (flaggedCount > 0) {
+      const unit = flaggedCount === 1 ? "facility" : "facilities";
+      const groupSuffix =
+        collisionGroups.size > 0
+          ? ` (${Array.from(collisionGroups).slice(0, 5).join(", ")})`
+          : "";
+      notes.push(
+        `${formatNumber(flaggedCount)} flagged duplicate ${unit}${groupSuffix} share identical 8-metric profiles from the legacy source export. Verify against primary agency records before citing.`
+      );
+    }
+
+    return { notes, unmatchedCount, flaggedCount };
+  }
+
+  function buildFactSheetModel(requestedScope, options) {
+    const opts = options || {};
+    const manifest = state.manifest || {};
+    const baseline =
+      state.nationalBaseline || computeAggregateMetrics(state.facilities);
+    const datasetVersion = manifest.dataset_version || "2.0.0";
+    const lastVerified = formatManifestDate(manifest.last_verified);
+    const datasetSha256 = manifest.dataset_sha256 || "Unavailable";
+    const sources = Array.isArray(manifest.sources) ? manifest.sources : [];
+    const regressionSampleSize = manifest.regression_sample_size || 437;
+    const publishedCoeffs = Array.isArray(manifest.published_model_coefficients)
+      ? manifest.published_model_coefficients
+      : [];
+    const regressionNote =
+      (manifest.methodology_notes &&
+        manifest.methodology_notes.regression_vs_mapped_counts) ||
+      `Published offline multivariate regression (n = ${regressionSampleSize} inner-joined facilities); static reference values, not live calculations.`;
+
+    const candidateState = getFactSheetCandidateState(opts.stateName);
+    const candidateFacility = getFactSheetCandidateFacility(opts.facilityId);
+    const comparedFacilities = state.compareIds
+      .map((id) => state.facilityById.get(id))
+      .filter(Boolean);
+
+    let scope = requestedScope || "filtered";
+    if (scope === "facility" && !candidateFacility) scope = "filtered";
+    if (scope === "compare" && comparedFacilities.length === 0) scope = "filtered";
+    if (scope === "state" && !candidateState) scope = "filtered";
+
+    const eyebrow = "US Incarceration Map · Policy Fact Sheet";
+    let title = "";
+    let subtitle = "";
+    let scopeCaption =
+      "Population-weighted aggregates of mapped BJS CSFCF facilities (not total state resident incarceration rates).";
+    let slug = "filtered-view";
+    let kpis = [];
+    let tableTitle = "Top High-Stress Facilities";
+    let tableMeta = "Ranked by risk tier, PREA rate, and occupancy";
+    let tableColumns = [];
+    let tableRows = [];
+    let scopeFacilities = [];
+
+    if (scope === "facility" && candidateFacility) {
+      const f = candidateFacility;
+      scopeFacilities = [f];
+      const unmatched = isUnmatchedFacility(f);
+      const flagged = isFlaggedDuplicate(f);
+      const stateTitle = formatTitleCase(f.state);
+      const facTitle = formatTitleCase(f.name);
+      const stateFacilities = state.facilities.filter((item) => item.state === f.state);
+      const stateRollups = computeStateRollups(stateFacilities, baseline);
+      const stateRollup = stateRollups.length ? stateRollups[0] : null;
+      const hasStateVerified = Boolean(stateRollup && stateRollup.verifiedCount > 0);
+
+      title = facTitle;
+      subtitle = `${formatTitleCase(f.jurisdiction)} Facility · ${stateTitle} (${f.stateAbbr}) · Dataset v${datasetVersion} · Verified ${lastVerified}`;
+      scopeCaption =
+        "Single-facility BJS CSFCF & PREA profile compared against state mapped-facility aggregate and national baseline.";
+      slug = `facility-${slugify(f.id)}`;
+
+      const rateDelta =
+        !unmatched && f.prea_rate !== null ? f.prea_rate - baseline.preaRate : null;
+      const occDelta =
+        !unmatched && f.occupancy !== null
+          ? Number(f.occupancy) - baseline.weightedOccupancy
+          : null;
+
+      kpis = [
+        {
+          label: "Population",
+          value: unmatched ? "Unavailable" : formatNumber(f.population),
+          sub: `${formatTitleCase(f.jurisdiction)} · ${f.stateAbbr}`,
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "Occupancy Rate",
+          value: unmatched ? "Unavailable" : `${formatFixed1(f.occupancy)}%`,
+          sub:
+            occDelta !== null
+              ? `${occDelta >= 0 ? "+" : ""}${formatFixed1(occDelta)} pp vs nat'l (${formatFixed1(baseline.weightedOccupancy)}%)`
+              : `Nat'l ${formatFixed1(baseline.weightedOccupancy)}%`,
+          deltaClass:
+            occDelta !== null
+              ? occDelta > 0.05
+                ? "fs-delta-higher"
+                : occDelta < -0.05
+                ? "fs-delta-lower"
+                : "fs-delta-neutral"
+              : "fs-delta-neutral",
+        },
+        {
+          label: "PREA / 100 Inmates",
+          value: unmatched ? "Unavailable" : formatFixed2(f.prea_rate),
+          sub:
+            rateDelta !== null
+              ? `${formatSignedFixed2(rateDelta)} vs nat'l (${formatFixed2(baseline.preaRate)})`
+              : `Nat'l baseline (${formatFixed2(baseline.preaRate)})`,
+          deltaClass: getFactSheetDeltaClass(rateDelta),
+        },
+        {
+          label: "Risk & Verification",
+          value: unmatched
+            ? "Unmatched"
+            : f.risk_tier === "high_stress"
+            ? "High Stress"
+            : "Standard",
+          sub: unmatched
+            ? "Metrics withheld"
+            : flagged
+            ? `Flagged duplicate (${f.collision_group_id || "unverified"})`
+            : "Verified composite match",
+          deltaClass: unmatched
+            ? "fs-delta-neutral"
+            : f.risk_tier === "high_stress"
+            ? "fs-delta-higher"
+            : "fs-delta-lower",
+        },
+      ];
+
+      tableTitle = "Facility Operational & Clinical Profile";
+      tableMeta = `Benchmarking ${facTitle} against ${stateTitle} and national mapped facilities`;
+      tableColumns = [
+        { label: "Metric", align: "left" },
+        { label: "Facility Value", align: "right" },
+        { label: `${f.stateAbbr} Mapped Avg`, align: "right" },
+        { label: "National Baseline", align: "right" },
+      ];
+      tableRows = [
+        [
+          { text: "Inmate Population", strong: true },
+          { text: unmatched ? "Unavailable" : formatNumber(f.population), num: true },
+          {
+            text: hasStateVerified
+              ? `${formatNumber(Math.round(stateRollup.totalPopulation / stateRollup.verifiedCount))} avg`
+              : "N/A",
+            num: true,
+          },
+          {
+            text:
+              baseline.verifiedCount > 0
+                ? `${formatNumber(Math.round(baseline.totalPopulation / baseline.verifiedCount))} avg`
+                : "N/A",
+            num: true,
+          },
+        ],
+        [
+          { text: "Capacity Occupancy", strong: true },
+          {
+            text: unmatched ? "Unavailable" : `${formatFixed1(f.occupancy)}%`,
+            num: true,
+            highOcc: !unmatched && Number(f.occupancy) >= 100,
+          },
+          {
+            text: hasStateVerified ? `${formatFixed1(stateRollup.weightedOccupancy)}%` : "N/A",
+            num: true,
+          },
+          { text: `${formatFixed1(baseline.weightedOccupancy)}%`, num: true },
+        ],
+        [
+          { text: "PREA Abuse Incidents", strong: true },
+          { text: unmatched ? "Unavailable" : formatNumber(f.prea_incidents), num: true },
+          {
+            text: hasStateVerified ? `${formatNumber(stateRollup.totalPrea)} total` : "N/A",
+            num: true,
+          },
+          { text: `${formatNumber(baseline.totalPrea)} total`, num: true },
+        ],
+        [
+          { text: "PREA Rate per 100 Inmates", strong: true },
+          {
+            text: unmatched ? "Unavailable" : formatFixed2(f.prea_rate),
+            num: true,
+            preaStrong: !unmatched,
+          },
+          {
+            text: hasStateVerified ? formatFixed2(stateRollup.preaRate) : "N/A",
+            num: true,
+          },
+          { text: formatFixed2(baseline.preaRate), num: true },
+        ],
+        [
+          { text: "Staff per 100 Inmates", strong: true },
+          { text: unmatched ? "Unavailable" : `${formatFixed1(f.staff_ratio)} guards`, num: true },
+          { text: "—", num: true },
+          { text: "—", num: true },
+        ],
+        [
+          { text: "Dedicated Psychiatric Unit", strong: true },
+          { text: unmatched ? "Unavailable" : f.psychiatric_unit ? "Yes" : "No", num: true },
+          { text: "—", num: true },
+          { text: "—", num: true },
+        ],
+        [
+          { text: "Active Work & Rehab Programs", strong: true },
+          { text: unmatched ? "Unavailable" : formatNumber(f.active_programs), num: true },
+          { text: "—", num: true },
+          { text: "—", num: true },
+        ],
+        [
+          { text: "Maximum Custody Share", strong: true },
+          { text: unmatched ? "Unavailable" : `${formatFixed1(f.max_custody)}%`, num: true },
+          { text: "—", num: true },
+          { text: "—", num: true },
+        ],
+      ];
+    } else if (scope === "compare" && comparedFacilities.length > 0) {
+      scopeFacilities = comparedFacilities;
+      const metrics = computeAggregateMetrics(comparedFacilities);
+      const hasVerified = metrics.verifiedCount > 0;
+      const rateDelta = hasVerified ? metrics.preaRate - baseline.preaRate : null;
+
+      title = `Facility Comparison Cohort (${formatNumber(comparedFacilities.length)} ${
+        comparedFacilities.length === 1 ? "Facility" : "Facilities"
+      })`;
+      subtitle = `Dataset v${datasetVersion} · Verified ${lastVerified} · ${formatNumber(metrics.stateCount)} ${
+        metrics.stateCount === 1 ? "State" : "States"
+      } Represented`;
+      slug = `compare-${comparedFacilities.length}-facilities`;
+
+      kpis = [
+        {
+          label: "Compared Facilities",
+          value: formatNumber(metrics.facilityCount),
+          sub: `${formatNumber(metrics.verifiedCount)} Verified${
+            metrics.unmatchedCount > 0 ? ` · ${formatNumber(metrics.unmatchedCount)} Unmatched` : ""
+          }`,
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "Cohort Inmates",
+          value: hasVerified ? formatNumber(metrics.totalPopulation) : "N/A",
+          sub: hasVerified
+            ? `${formatNumber(metrics.totalPrea)} PREA incidents`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "PREA / 100 Inmates",
+          value: hasVerified ? formatFixed2(metrics.preaRate) : "N/A",
+          sub:
+            rateDelta !== null
+              ? `${formatSignedFixed2(rateDelta)} vs nat'l (${formatFixed2(baseline.preaRate)})`
+              : `Nat'l baseline (${formatFixed2(baseline.preaRate)})`,
+          deltaClass: getFactSheetDeltaClass(rateDelta),
+        },
+        {
+          label: "Weighted Occupancy",
+          value: hasVerified ? `${formatFixed1(metrics.weightedOccupancy)}%` : "N/A",
+          sub: hasVerified
+            ? `${formatFixed1(metrics.highStressShare)}% High Stress`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+      ];
+
+      tableTitle = "Compared Facility Breakdown";
+      tableMeta = "Side-by-side operational, clinical, and PREA indicators";
+      tableColumns = [
+        { label: "Facility", align: "left" },
+        { label: "State", align: "left" },
+        { label: "Pop.", align: "right" },
+        { label: "Occ.", align: "right" },
+        { label: "Staff/100", align: "right" },
+        { label: "Psych", align: "left" },
+        { label: "PREA / 100", align: "right" },
+        { label: "Status", align: "left" },
+      ];
+      tableRows = comparedFacilities.map((f) => {
+        const unmatched = isUnmatchedFacility(f);
+        const flagged = isFlaggedDuplicate(f);
+        const badge = unmatched
+          ? { text: "Unmatched", cls: "fs-badge-unmatched" }
+          : flagged
+          ? { text: "Flagged Dup.", cls: "fs-badge-flagged" }
+          : f.risk_tier === "high_stress"
+          ? { text: "High Stress", cls: "fs-badge-high" }
+          : { text: "Standard", cls: "fs-badge-standard" };
+        return [
+          { text: formatTitleCase(f.name), strong: true },
+          { text: f.stateAbbr },
+          { text: unmatched ? "N/A" : formatNumber(f.population), num: true },
+          {
+            text: unmatched ? "N/A" : `${formatFixed1(f.occupancy)}%`,
+            num: true,
+            highOcc: !unmatched && Number(f.occupancy) >= 100,
+          },
+          { text: unmatched ? "N/A" : formatFixed1(f.staff_ratio), num: true },
+          { text: unmatched ? "N/A" : f.psychiatric_unit ? "Yes" : "No" },
+          {
+            text: unmatched ? "N/A" : formatFixed2(f.prea_rate),
+            num: true,
+            preaStrong: !unmatched,
+          },
+          { badge },
+        ];
+      });
+    } else if (scope === "state" && candidateState) {
+      const stateFacilities = state.facilities.filter((f) => f.state === candidateState);
+      scopeFacilities = stateFacilities;
+      const metrics = computeAggregateMetrics(stateFacilities);
+      const rollups = computeStateRollups(stateFacilities, baseline);
+      const rollup = rollups.length ? rollups[0] : null;
+      const hasVerified = metrics.verifiedCount > 0;
+      const stateTitle = formatTitleCase(candidateState);
+      const stateAbbr = rollup ? rollup.stateAbbr : getStateAbbr(candidateState);
+      const rateDelta = rollup ? rollup.rateDelta : null;
+
+      title = `${stateTitle} Policy Fact Sheet (${formatNumber(metrics.facilityCount)} Mapped ${
+        metrics.facilityCount === 1 ? "Facility" : "Facilities"
+      })`;
+      subtitle = `Dataset v${datasetVersion} · Verified ${lastVerified} · State Scope (${stateAbbr})`;
+      slug = `state-${slugify(candidateState)}`;
+
+      kpis = [
+        {
+          label: "Mapped Facilities",
+          value: formatNumber(metrics.facilityCount),
+          sub: `${formatNumber(metrics.verifiedCount)} Verified${
+            metrics.unmatchedCount > 0 ? ` · ${formatNumber(metrics.unmatchedCount)} Unmatched` : ""
+          }`,
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "Total Inmates",
+          value: hasVerified ? formatNumber(metrics.totalPopulation) : "N/A",
+          sub: hasVerified
+            ? `${formatNumber(metrics.totalPrea)} PREA incidents`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "PREA / 100 Inmates",
+          value: hasVerified ? formatFixed2(metrics.preaRate) : "N/A",
+          sub:
+            rateDelta !== null
+              ? `${formatSignedFixed2(rateDelta)} vs nat'l (${formatFixed2(baseline.preaRate)})`
+              : `Nat'l baseline (${formatFixed2(baseline.preaRate)})`,
+          deltaClass: getFactSheetDeltaClass(rateDelta),
+        },
+        {
+          label: "Weighted Occupancy",
+          value: hasVerified ? `${formatFixed1(metrics.weightedOccupancy)}%` : "N/A",
+          sub: hasVerified
+            ? `${formatFixed1(metrics.highStressShare)}% High Stress`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+      ];
+
+      const ranked = rankFacilitiesForFactSheet(stateFacilities);
+      const maxRows = 15;
+      const shown = ranked.slice(0, maxRows);
+      tableTitle =
+        ranked.length > maxRows
+          ? `Top High-Stress Facilities in ${stateTitle}`
+          : `Mapped Facilities in ${stateTitle}`;
+      tableMeta =
+        ranked.length > maxRows
+          ? `Showing top ${maxRows} of ${formatNumber(ranked.length)} facilities ranked by risk tier, PREA rate, and occupancy`
+          : `All ${formatNumber(ranked.length)} mapped ${ranked.length === 1 ? "facility" : "facilities"} ranked by risk tier and PREA rate`;
+      tableColumns = [
+        { label: "Facility", align: "left" },
+        { label: "Authority", align: "left" },
+        { label: "Population", align: "right" },
+        { label: "Occupancy", align: "right" },
+        { label: "PREA / 100", align: "right" },
+        { label: "Status", align: "left" },
+      ];
+      tableRows = shown.map((f) => {
+        const unmatched = isUnmatchedFacility(f);
+        const flagged = isFlaggedDuplicate(f);
+        const badge = unmatched
+          ? { text: "Unmatched", cls: "fs-badge-unmatched" }
+          : flagged
+          ? { text: "Flagged Dup.", cls: "fs-badge-flagged" }
+          : f.risk_tier === "high_stress"
+          ? { text: "High Stress", cls: "fs-badge-high" }
+          : { text: "Standard", cls: "fs-badge-standard" };
+        return [
+          { text: formatTitleCase(f.name), strong: true },
+          { text: formatTitleCase(f.jurisdiction) },
+          { text: unmatched ? "N/A" : formatNumber(f.population), num: true },
+          {
+            text: unmatched ? "N/A" : `${formatFixed1(f.occupancy)}%`,
+            num: true,
+            highOcc: !unmatched && Number(f.occupancy) >= 100,
+          },
+          {
+            text: unmatched ? "N/A" : formatFixed2(f.prea_rate),
+            num: true,
+            preaStrong: !unmatched,
+          },
+          { badge },
+        ];
+      });
+    } else {
+      scope = "filtered";
+      scopeFacilities = state.filtered.slice();
+      const metrics = computeAggregateMetrics(scopeFacilities);
+      const hasVerified = metrics.verifiedCount > 0;
+      const isNational = metrics.facilityCount === baseline.facilityCount;
+      const rateDelta = hasVerified && !isNational ? metrics.preaRate - baseline.preaRate : null;
+
+      title = isNational
+        ? `National Facility Overview (${formatNumber(metrics.facilityCount)} Mapped Facilities)`
+        : `Filtered Facility Brief (${formatNumber(metrics.facilityCount)} of ${formatNumber(baseline.facilityCount)} Mapped Facilities)`;
+      subtitle = `Dataset v${datasetVersion} · Verified ${lastVerified} · ${formatNumber(metrics.stateCount)} ${
+        metrics.stateCount === 1 ? "State" : "States"
+      }`;
+      slug = isNational ? "national-overview" : `filtered-${metrics.facilityCount}-facilities`;
+
+      kpis = [
+        {
+          label: "Mapped Facilities",
+          value: formatNumber(metrics.facilityCount),
+          sub: `${formatNumber(metrics.verifiedCount)} Verified${
+            metrics.unmatchedCount > 0 ? ` · ${formatNumber(metrics.unmatchedCount)} Unmatched` : ""
+          }`,
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "Total Inmates",
+          value: hasVerified ? formatNumber(metrics.totalPopulation) : "N/A",
+          sub: hasVerified
+            ? `${formatNumber(metrics.totalPrea)} PREA incidents`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+        {
+          label: "PREA / 100 Inmates",
+          value: hasVerified ? formatFixed2(metrics.preaRate) : "N/A",
+          sub: isNational
+            ? "Nat'l Baseline"
+            : rateDelta !== null
+            ? `${formatSignedFixed2(rateDelta)} vs nat'l (${formatFixed2(baseline.preaRate)})`
+            : `Nat'l baseline (${formatFixed2(baseline.preaRate)})`,
+          deltaClass: isNational ? "fs-delta-neutral" : getFactSheetDeltaClass(rateDelta),
+        },
+        {
+          label: "Weighted Occupancy",
+          value: hasVerified ? `${formatFixed1(metrics.weightedOccupancy)}%` : "N/A",
+          sub: hasVerified
+            ? `${formatFixed1(metrics.highStressShare)}% High Stress`
+            : "Metrics unavailable",
+          deltaClass: "fs-delta-neutral",
+        },
+      ];
+
+      const ranked = rankFacilitiesForFactSheet(scopeFacilities);
+      const maxRows = 12;
+      const shown = ranked.slice(0, maxRows);
+      tableTitle = "Top High-Stress Facilities";
+      tableMeta =
+        ranked.length > maxRows
+          ? `Showing top ${maxRows} of ${formatNumber(ranked.length)} facilities ranked by composite occupancy & PREA incidence`
+          : `Ranked by composite occupancy & PREA incidence`;
+      tableColumns = [
+        { label: "Facility", align: "left" },
+        { label: "State", align: "left" },
+        { label: "Population", align: "right" },
+        { label: "Occupancy", align: "right" },
+        { label: "PREA / 100", align: "right" },
+      ];
+      tableRows = shown.map((f) => {
+        const unmatched = isUnmatchedFacility(f);
+        return [
+          { text: formatTitleCase(f.name), strong: true },
+          { text: f.stateAbbr },
+          { text: unmatched ? "N/A" : formatNumber(f.population), num: true },
+          {
+            text: unmatched ? "N/A" : `${formatFixed1(f.occupancy)}%`,
+            num: true,
+            highOcc: !unmatched && Number(f.occupancy) >= 100,
+          },
+          {
+            text: unmatched ? "N/A" : formatFixed2(f.prea_rate),
+            num: true,
+            preaStrong: !unmatched,
+          },
+        ];
+      });
+    }
+
+    const scopeLabel =
+      scope === "state" && candidateState
+        ? formatTitleCase(candidateState)
+        : scope === "facility" && candidateFacility
+        ? formatTitleCase(candidateFacility.name)
+        : scope === "compare"
+        ? "the compared cohort"
+        : "this view";
+    const dataQuality = buildFactSheetDataQualityNotes(scopeFacilities, scopeLabel);
+    const shareUrl = buildFactSheetShareUrl(scope, candidateState, candidateFacility);
+
+    return {
+      scope,
+      eyebrow,
+      title,
+      subtitle,
+      scopeCaption,
+      slug,
+      kpis,
+      tableTitle,
+      tableMeta,
+      tableColumns,
+      tableRows,
+      dataQualityNotes: dataQuality.notes,
+      unmatchedCount: dataQuality.unmatchedCount,
+      flaggedCount: dataQuality.flaggedCount,
+      regressionContext: {
+        sampleSize: regressionSampleSize,
+        note: regressionNote,
+        coefficients: publishedCoeffs,
+      },
+      provenance: {
+        datasetVersion,
+        lastVerified,
+        lastVerifiedRaw: manifest.last_verified || "",
+        datasetSha256,
+        sources,
+        shareUrl,
+      },
+    };
+  }
+
+  function buildFactSheetInnerHtml(model, options) {
+    const opts = options || {};
+    const titleIdAttr = opts.includeTitleId ? ' id="fact-sheet-doc-title"' : "";
+
+    const kpiHtml = model.kpis
+      .map(
+        (kpi) =>
+          '<div class="fs-kpi-item">' +
+          `<div class="fs-kpi-label">${escapeHtml(kpi.label)}</div>` +
+          `<div class="fs-kpi-value">${escapeHtml(kpi.value)}</div>` +
+          `<div class="fs-kpi-sub ${escapeHtml(kpi.deltaClass || "fs-delta-neutral")}">${escapeHtml(kpi.sub)}</div>` +
+          "</div>"
+      )
+      .join("");
+
+    const theadHtml = model.tableColumns
+      .map(
+        (col) =>
+          `<th${col.align === "right" ? ' class="fs-num"' : ""}>${escapeHtml(col.label)}</th>`
+      )
+      .join("");
+
+    const tbodyHtml =
+      model.tableRows.length > 0
+        ? model.tableRows
+            .map(
+              (row) =>
+                "<tr>" +
+                row
+                  .map((cell) => {
+                    const classes = [];
+                    if (cell.num) classes.push("fs-num");
+                    if (cell.strong) classes.push("fs-facility-name");
+                    if (cell.highOcc) classes.push("fs-occ-high");
+                    if (cell.preaStrong) classes.push("fs-prea-strong");
+                    const clsAttr = classes.length ? ` class="${classes.join(" ")}"` : "";
+                    if (cell.badge) {
+                      return `<td${clsAttr}><span class="fs-badge ${escapeHtml(cell.badge.cls)}">${escapeHtml(cell.badge.text)}</span></td>`;
+                    }
+                    return `<td${clsAttr}>${escapeHtml(cell.text)}</td>`;
+                  })
+                  .join("") +
+                "</tr>"
+            )
+            .join("")
+        : `<tr><td colspan="${Math.max(1, model.tableColumns.length)}">No facilities match the active scope.</td></tr>`;
+
+    const qualityHtml =
+      model.dataQualityNotes.length > 0
+        ? '<section class="fs-callout" role="note" aria-label="Data quality disclosures">' +
+          '<div class="fs-callout-title">Data Quality &amp; Coverage Disclosures</div>' +
+          model.dataQualityNotes.map((note) => `<p>${escapeHtml(note)}</p>`).join("") +
+          "</section>"
+        : "";
+
+    const coeffs = model.regressionContext.coefficients || [];
+    const regressionHtml =
+      coeffs.length > 0
+        ? '<section class="fs-regression-box" aria-label="Published regression context">' +
+          '<div class="fs-section-head">' +
+          '<h2 class="fs-section-title">Published Regression Context (Static Reference)</h2>' +
+          `<span class="fs-section-meta">Offline multivariate model (n = ${escapeHtml(String(model.regressionContext.sampleSize))})</span>` +
+          "</div>" +
+          `<p class="fs-regression-note">${escapeHtml(model.regressionContext.note)}</p>` +
+          '<div class="fs-coeff-grid">' +
+          coeffs
+            .map((item) => {
+              const val = Number(item.coefficient);
+              const valText = val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
+              const toneCls =
+                item.direction === "risk" ? "fs-coeff-risk" : "fs-coeff-protective";
+              const dirLabel = item.direction === "risk" ? "Risk factor" : "Protective";
+              return (
+                '<div class="fs-coeff-card">' +
+                `<div class="fs-coeff-factor">${escapeHtml(item.factor)}</div>` +
+                `<div class="fs-coeff-val ${toneCls}">${escapeHtml(valText)}</div>` +
+                `<div class="fs-coeff-meta">${escapeHtml(dirLabel)} · p ${escapeHtml(item.p_value || "")}</div>` +
+                "</div>"
+              );
+            })
+            .join("") +
+          "</div>" +
+          "</section>"
+        : "";
+
+    const sourcesHtml =
+      model.provenance.sources.length > 0
+        ? model.provenance.sources
+            .map(
+              (src) =>
+                `<strong>${escapeHtml(src.short_name || src.name)}</strong> (${escapeHtml(src.vintage || "")})` +
+                (src.url
+                  ? ` — <a href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(src.url)}</a>`
+                  : "")
+            )
+            .join("; ")
+        : "<strong>BJS CSFCF</strong> (2019, published 2021); <strong>PREA / BJS SSV</strong> (2019-2020)";
+
+    return (
+      '<div class="fs-doc">' +
+      '<header class="fs-doc-header">' +
+      `<div class="fs-doc-eyebrow">${escapeHtml(model.eyebrow)}</div>` +
+      `<h1${titleIdAttr} class="fs-doc-title">${escapeHtml(model.title)}</h1>` +
+      `<p class="fs-doc-subtitle">${escapeHtml(model.subtitle)}</p>` +
+      "</header>" +
+      '<section class="fs-kpi-band" aria-label="Executive summary metrics">' +
+      `<div class="fs-kpi-grid">${kpiHtml}</div>` +
+      `<p class="fs-scope-caption">${escapeHtml(model.scopeCaption)}</p>` +
+      "</section>" +
+      '<section class="fs-section">' +
+      '<div class="fs-section-head">' +
+      `<h2 class="fs-section-title">${escapeHtml(model.tableTitle)}</h2>` +
+      `<span class="fs-section-meta">${escapeHtml(model.tableMeta)}</span>` +
+      "</div>" +
+      '<div class="fs-table-wrap">' +
+      '<table class="fs-table">' +
+      `<thead><tr>${theadHtml}</tr></thead>` +
+      `<tbody>${tbodyHtml}</tbody>` +
+      "</table>" +
+      "</div>" +
+      "</section>" +
+      qualityHtml +
+      regressionHtml +
+      '<footer class="fs-footer">' +
+      '<div class="fs-footer-title">Data Quality, Provenance &amp; Citation</div>' +
+      `<p>Sources: ${sourcesHtml}.</p>` +
+      `<p>Dataset Version: <strong>v${escapeHtml(model.provenance.datasetVersion)}</strong> · Verified <strong>${escapeHtml(model.provenance.lastVerified)}</strong></p>` +
+      `<p class="fs-footer-mono">SHA-256 Verification: ${escapeHtml(model.provenance.datasetSha256)}</p>` +
+      `<p class="fs-footer-mono">Shareable View URL: ${escapeHtml(model.provenance.shareUrl)}</p>` +
+      "</footer>" +
+      "</div>"
+    );
+  }
+
+  function buildStandaloneFactSheetHtml(model) {
+    const innerHtml = buildFactSheetInnerHtml(model, { includeTitleId: false });
+    const inlineCss =
+      "*{box-sizing:border-box}" +
+      "html,body{margin:0;padding:0;background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}" +
+      "main{max-width:780px;margin:0 auto;padding:32px 36px 40px}" +
+      ".fs-doc{display:flex;flex-direction:column;gap:20px}" +
+      ".fs-doc-header{border-bottom:2px solid #0f172a;padding-bottom:14px}" +
+      ".fs-doc-eyebrow{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.09em;color:#1d4ed8}" +
+      ".fs-doc-title{margin:4px 0 0;font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.25;color:#0f172a}" +
+      ".fs-doc-subtitle{margin:6px 0 0;font-size:12.5px;font-weight:500;color:#475569}" +
+      ".fs-kpi-band{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px}" +
+      ".fs-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}" +
+      ".fs-kpi-item{padding-left:14px;border-left:1px solid #e2e8f0}" +
+      ".fs-kpi-item:first-child{padding-left:0;border-left:none}" +
+      ".fs-kpi-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#64748b}" +
+      ".fs-kpi-value{margin-top:3px;font-size:19px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums}" +
+      ".fs-kpi-sub{margin-top:2px;font-size:11.5px;color:#475569;font-variant-numeric:tabular-nums}" +
+      ".fs-delta-higher{color:#b91c1c;font-weight:600}" +
+      ".fs-delta-lower{color:#047857;font-weight:600}" +
+      ".fs-delta-neutral{color:#475569}" +
+      ".fs-scope-caption{margin:10px 0 0;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b}" +
+      ".fs-section{display:flex;flex-direction:column;gap:10px}" +
+      ".fs-section-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px}" +
+      ".fs-section-title{margin:0;font-size:13.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#0f172a}" +
+      ".fs-section-meta{font-size:11.5px;color:#64748b}" +
+      ".fs-table-wrap{border:1px solid #e2e8f0;border-radius:8px;overflow:hidden}" +
+      ".fs-table{width:100%;border-collapse:collapse;font-size:12px;text-align:left;color:#1e293b}" +
+      ".fs-table thead tr{background:#f1f5f9;border-bottom:1px solid #e2e8f0}" +
+      ".fs-table th{padding:9px 11px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#475569}" +
+      ".fs-table td{padding:9px 11px;border-top:1px solid #e2e8f0}" +
+      ".fs-table tbody tr:first-child td{border-top:none}" +
+      ".fs-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}" +
+      ".fs-facility-name{font-weight:600;color:#0f172a}" +
+      ".fs-occ-high{color:#b91c1c;font-weight:700}" +
+      ".fs-prea-strong{font-weight:700;color:#0f172a}" +
+      ".fs-badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:600}" +
+      ".fs-badge-high{background:#fee2e2;color:#991b1b}" +
+      ".fs-badge-standard{background:#dbeafe;color:#1e40af}" +
+      ".fs-badge-unmatched{background:#f1f5f9;color:#475569}" +
+      ".fs-badge-flagged{background:#fef3c7;color:#92400e}" +
+      ".fs-callout{padding:12px 14px;border-radius:8px;border:1px solid #fcd34d;background:#fffbeb;color:#78350f;font-size:12px}" +
+      ".fs-callout-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#92400e;margin-bottom:4px}" +
+      ".fs-callout p{margin:4px 0 0}" +
+      ".fs-regression-box{padding:13px 15px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc}" +
+      ".fs-regression-note{margin:4px 0 10px;font-size:11.5px;color:#475569}" +
+      ".fs-coeff-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}" +
+      ".fs-coeff-card{padding:8px 10px;border-radius:6px;border:1px solid #e2e8f0;background:#ffffff}" +
+      ".fs-coeff-factor{font-size:11px;font-weight:600;color:#334155}" +
+      ".fs-coeff-val{margin-top:2px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}" +
+      ".fs-coeff-protective{color:#047857}" +
+      ".fs-coeff-risk{color:#b91c1c}" +
+      ".fs-coeff-meta{font-size:10.5px;color:#64748b}" +
+      ".fs-footer{padding-top:14px;border-top:1px solid #cbd5e1;font-size:11.5px;color:#475569;display:flex;flex-direction:column;gap:6px}" +
+      ".fs-footer-title{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#1e293b}" +
+      ".fs-footer p{margin:0}" +
+      ".fs-footer strong{color:#0f172a}" +
+      ".fs-footer a{color:#1d4ed8;text-decoration:underline;word-break:break-all}" +
+      ".fs-footer-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:10.5px;color:#475569;word-break:break-all}" +
+      "@page{size:letter;margin:0.5in}" +
+      "@media print{main{max-width:none;padding:0}.fs-kpi-band,.fs-callout,.fs-regression-box,.fs-footer,.fs-table tr{break-inside:avoid;page-break-inside:avoid}.fs-table thead{display:table-header-group}}";
+
+    return (
+      "<!DOCTYPE html>\n" +
+      '<html lang="en">\n' +
+      "<head>\n" +
+      '  <meta charset="utf-8" />\n' +
+      '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n' +
+      `  <title>${escapeHtml(model.title)} — US Incarceration Map</title>\n` +
+      `  <style>${inlineCss}</style>\n` +
+      "</head>\n" +
+      "<body>\n" +
+      `  <main>${innerHtml}</main>\n` +
+      "</body>\n" +
+      "</html>\n"
+    );
+  }
+
+  function buildFactSheetCitation(model) {
+    const prov = model.provenance;
+    const sourceLabels =
+      prov.sources.length > 0
+        ? prov.sources
+            .map((s) => `${s.short_name || s.name} (${s.vintage || ""})`)
+            .join(" and ")
+        : "BJS CSFCF (2019, published 2021) and PREA Audits (2019-2020)";
+    return (
+      `US Incarceration Map. "${model.title}." ` +
+      `Dataset v${prov.datasetVersion} (verified ${prov.lastVerified}; SHA-256: ${prov.datasetSha256}). ` +
+      `Sources: ${sourceLabels}. ` +
+      `Retrieved from ${prov.shareUrl}`
+    );
+  }
+
+  function syncFactSheetScopeButtons() {
+    const stateBtn = document.getElementById("fact-sheet-scope-state");
+    const facBtn = document.getElementById("fact-sheet-scope-facility");
+    const compareBtn = document.getElementById("fact-sheet-scope-compare");
+    const filteredBtn = document.getElementById("fact-sheet-scope-filtered");
+
+    const candidateState = getFactSheetCandidateState();
+    const candidateFacility = getFactSheetCandidateFacility();
+    const compareCount = state.compareIds.length;
+    const activeScope = state.factSheet.scope;
+
+    if (stateBtn) {
+      stateBtn.disabled = !candidateState;
+      stateBtn.textContent = candidateState
+        ? `State: ${getStateAbbr(candidateState)}`
+        : "Active State";
+      stateBtn.title = candidateState
+        ? `Fact sheet for ${formatTitleCase(candidateState)}`
+        : "Select a state filter or state row to enable";
+      const active = activeScope === "state";
+      stateBtn.classList.toggle("is-active", active);
+      stateBtn.setAttribute("aria-selected", String(active));
+    }
+
+    if (facBtn) {
+      facBtn.disabled = !candidateFacility;
+      facBtn.title = candidateFacility
+        ? `Fact sheet for ${formatTitleCase(candidateFacility.name)}`
+        : "Select a facility on the map or table to enable";
+      const active = activeScope === "facility";
+      facBtn.classList.toggle("is-active", active);
+      facBtn.setAttribute("aria-selected", String(active));
+    }
+
+    if (compareBtn) {
+      compareBtn.disabled = compareCount === 0;
+      compareBtn.textContent = `Compared (${compareCount})`;
+      compareBtn.title =
+        compareCount > 0
+          ? `Fact sheet for ${compareCount} compared ${compareCount === 1 ? "facility" : "facilities"}`
+          : "Add facilities to Compare tray to enable";
+      const active = activeScope === "compare";
+      compareBtn.classList.toggle("is-active", active);
+      compareBtn.setAttribute("aria-selected", String(active));
+    }
+
+    if (filteredBtn) {
+      const active = activeScope === "filtered";
+      filteredBtn.classList.toggle("is-active", active);
+      filteredBtn.setAttribute("aria-selected", String(active));
+    }
+  }
+
+  function renderFactSheet() {
+    const paperEl = document.getElementById("fact-sheet-paper");
+    const printRootEl = document.getElementById("fact-sheet-print-root");
+    const model = buildFactSheetModel(state.factSheet.scope, {
+      stateName: state.factSheet.stateName,
+      facilityId: state.factSheet.facilityId,
+    });
+    state.factSheet.scope = model.scope;
+    state.factSheet.currentModel = model;
+
+    if (paperEl) {
+      paperEl.innerHTML = buildFactSheetInnerHtml(model, { includeTitleId: true });
+    }
+    if (printRootEl) {
+      printRootEl.innerHTML = buildFactSheetInnerHtml(model, { includeTitleId: false });
+    }
+    syncFactSheetScopeButtons();
+    return model;
+  }
+
+  function openFactSheet(options) {
+    const opts = options || {};
+    const modalEl = document.getElementById("fact-sheet-modal");
+    const appShellEl = document.getElementById("app-shell");
+    if (!modalEl) return null;
+
+    if (opts.triggerEl) {
+      state.factSheet.triggerEl = opts.triggerEl;
+    } else if (!state.factSheet.isOpen) {
+      state.factSheet.triggerEl = document.activeElement;
+    }
+
+    if (opts.stateName) {
+      state.factSheet.stateName = opts.stateName;
+    } else if (state.filters.state && state.filters.state !== "all") {
+      state.factSheet.stateName = state.filters.state;
+    }
+
+    if (opts.facilityId) {
+      state.factSheet.facilityId = opts.facilityId;
+      const fac = state.facilityById.get(opts.facilityId);
+      if (fac && fac.state) {
+        state.factSheet.stateName = fac.state;
+      }
+    } else if (state.activeFacilityId) {
+      state.factSheet.facilityId = state.activeFacilityId;
+    }
+
+    let initialScope = opts.scope;
+    if (!initialScope) {
+      if (state.filters.state && state.filters.state !== "all") {
+        initialScope = "state";
+      } else {
+        initialScope = "filtered";
+      }
+    }
+    state.factSheet.scope = initialScope;
+    state.factSheet.isOpen = true;
+
+    const model = renderFactSheet();
+
+    modalEl.hidden = false;
+    if (appShellEl) {
+      appShellEl.setAttribute("aria-hidden", "true");
+      if ("inert" in appShellEl) {
+        appShellEl.inert = true;
+      }
+    }
+
+    const scrollBody = modalEl.querySelector(".fact-sheet-scroll-body");
+    if (scrollBody) {
+      scrollBody.scrollTop = 0;
+    }
+
+    const focusTarget =
+      modalEl.querySelector(".fact-sheet-scope-btn.is-active:not(:disabled)") ||
+      document.getElementById("fact-sheet-print-btn") ||
+      document.getElementById("fact-sheet-close-btn");
+    if (focusTarget) {
+      window.requestAnimationFrame(() => focusTarget.focus({ preventScroll: true }));
+    }
+
+    announce(`Opened policy fact sheet preview: ${model.title}`);
+    return model;
+  }
+
+  function closeFactSheet(options) {
+    const opts = options || {};
+    const modalEl = document.getElementById("fact-sheet-modal");
+    const appShellEl = document.getElementById("app-shell");
+    if (!state.factSheet.isOpen) return;
+
+    state.factSheet.isOpen = false;
+    if (modalEl) {
+      modalEl.hidden = true;
+    }
+    if (appShellEl) {
+      appShellEl.removeAttribute("aria-hidden");
+      if ("inert" in appShellEl) {
+        appShellEl.inert = false;
+      }
+    }
+
+    const triggerEl = state.factSheet.triggerEl;
+    state.factSheet.triggerEl = null;
+    if (opts.restoreFocus !== false) {
+      window.requestAnimationFrame(() => {
+        if (triggerEl && isElementVisible(triggerEl)) {
+          triggerEl.focus({ preventScroll: true });
+        } else {
+          const fallbackBtn = document.getElementById("toolbar-fact-sheet-btn");
+          if (fallbackBtn && isElementVisible(fallbackBtn)) {
+            fallbackBtn.focus({ preventScroll: true });
+          }
+        }
+      });
+    }
+    announce("Closed policy fact sheet preview.");
+  }
+
+  function downloadFactSheetHtml() {
+    const model = state.factSheet.currentModel || renderFactSheet();
+    const htmlContent = buildStandaloneFactSheetHtml(model);
+    const filename = `us-incarceration-fact-sheet-${model.slug}.html`;
+    const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    announce(`Downloaded standalone HTML fact sheet: ${filename}`);
+  }
+
+  function copyFactSheetCitation(btnEl) {
+    const model = state.factSheet.currentModel || renderFactSheet();
+    const citation = buildFactSheetCitation(model);
+    const labelEl = btnEl ? btnEl.querySelector("span") : null;
+    return copyTextToClipboard(citation).then(() => {
+      if (btnEl) {
+        flashCopiedFeedback(
+          btnEl,
+          labelEl,
+          "Copy Citation",
+          `Copied citation for ${model.title} (Dataset v${model.provenance.datasetVersion}).`
+        );
+      } else {
+        announce(`Copied citation for ${model.title} (Dataset v${model.provenance.datasetVersion}).`);
+      }
+      return citation;
+    });
+  }
+
+  function printFactSheet() {
+    renderFactSheet();
+    window.print();
+  }
+
   function setDrawerCollapsed(collapsed, options) {
     const opts = options || {};
     const panel = document.getElementById("narrative-panel");
@@ -4484,6 +5645,17 @@
 
     if (stateTbodyEl) {
       stateTbodyEl.addEventListener("click", (e) => {
+        const factSheetBtn = e.target.closest("[data-state-fact-sheet]");
+        if (factSheetBtn) {
+          e.stopPropagation();
+          const targetState = factSheetBtn.getAttribute("data-state-fact-sheet");
+          openFactSheet({
+            scope: "state",
+            stateName: targetState,
+            triggerEl: factSheetBtn,
+          });
+          return;
+        }
         const drillBtn = e.target.closest("[data-state-drill]");
         if (drillBtn) {
           e.stopPropagation();
@@ -4617,6 +5789,91 @@
         announce("Cleared all facilities from comparison.");
       });
     }
+
+    const toolbarFactSheetBtn = document.getElementById("toolbar-fact-sheet-btn");
+    const compareFactSheetBtn = document.getElementById("compare-fact-sheet-btn");
+    const factSheetModalEl = document.getElementById("fact-sheet-modal");
+    const factSheetPrintBtn = document.getElementById("fact-sheet-print-btn");
+    const factSheetDownloadBtn = document.getElementById("fact-sheet-download-btn");
+    const factSheetCopyCitationBtn = document.getElementById("fact-sheet-copy-citation-btn");
+    const factSheetCloseBtn = document.getElementById("fact-sheet-close-btn");
+    const mapContainerEl = document.getElementById("map-container");
+
+    if (toolbarFactSheetBtn) {
+      toolbarFactSheetBtn.addEventListener("click", () => {
+        openFactSheet({ triggerEl: toolbarFactSheetBtn });
+      });
+    }
+
+    if (compareFactSheetBtn) {
+      compareFactSheetBtn.addEventListener("click", () => {
+        if (state.compareIds.length === 0) return;
+        openFactSheet({
+          scope: "compare",
+          triggerEl: compareFactSheetBtn,
+        });
+      });
+    }
+
+    if (mapContainerEl) {
+      mapContainerEl.addEventListener("click", (e) => {
+        const popupFsBtn = e.target.closest("[data-fact-sheet-facility]");
+        if (!popupFsBtn) return;
+        e.stopPropagation();
+        const fid = popupFsBtn.getAttribute("data-fact-sheet-facility");
+        if (fid) {
+          openFactSheet({
+            scope: "facility",
+            facilityId: fid,
+            triggerEl: popupFsBtn,
+          });
+        }
+      });
+    }
+
+    if (factSheetModalEl) {
+      factSheetModalEl.addEventListener("click", (e) => {
+        if (e.target === factSheetModalEl) {
+          closeFactSheet({ restoreFocus: true });
+          return;
+        }
+        const scopeBtn = e.target.closest("[data-fact-sheet-scope]");
+        if (scopeBtn && !scopeBtn.disabled) {
+          const nextScope = scopeBtn.getAttribute("data-fact-sheet-scope");
+          if (nextScope && nextScope !== state.factSheet.scope) {
+            state.factSheet.scope = nextScope;
+            const model = renderFactSheet();
+            announce(`Switched fact sheet scope to ${model.title}`);
+          }
+        }
+      });
+    }
+
+    if (factSheetPrintBtn) {
+      factSheetPrintBtn.addEventListener("click", printFactSheet);
+    }
+
+    if (factSheetDownloadBtn) {
+      factSheetDownloadBtn.addEventListener("click", downloadFactSheetHtml);
+    }
+
+    if (factSheetCopyCitationBtn) {
+      factSheetCopyCitationBtn.addEventListener("click", () => {
+        copyFactSheetCitation(factSheetCopyCitationBtn);
+      });
+    }
+
+    if (factSheetCloseBtn) {
+      factSheetCloseBtn.addEventListener("click", () => {
+        closeFactSheet({ restoreFocus: true });
+      });
+    }
+
+    window.addEventListener("beforeprint", () => {
+      if (!state.factSheet.currentModel) {
+        renderFactSheet();
+      }
+    });
 
     if (toolbarCopyLinkBtn) {
       toolbarCopyLinkBtn.addEventListener("click", () => {
@@ -4949,6 +6206,11 @@
         computeStateRollups,
         getSortedStateRollups,
         populatePreaFilter,
+        openFactSheet,
+        closeFactSheet,
+        buildFactSheetModel,
+        buildStandaloneFactSheetHtml,
+        buildFactSheetCitation,
       };
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
