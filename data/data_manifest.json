@@ -1,7 +1,7 @@
 {
   "dataset_version": "2.0.0",
   "generated_from": "scripts/rebuild_facilities.py (composite key remediation of legacy Folium export commit 97a219678272091acb86b96ac5d848248c3f7136)",
-  "last_verified": "2027-01-01",
+  "last_verified": "2027-01-02",
   "dataset_sha256": "d8a11f136778166c304f278cb216a03374013149d3c9a7fc5b044da5dfea16ec",
   "total_facilities": 498,
   "tier_counts": {
@@ -23,7 +23,7 @@
     "cross_state_collision_groups": 0,
     "cross_state_flagged_facilities": 0
   },
-  "regression_sample_size": 437,
+  "regression_sample_size": 359,
   "sources": [
     {
       "name": "Bureau of Justice Statistics (BJS) Census of State and Federal Adult Correctional Facilities (CSFCF)",
@@ -52,34 +52,184 @@
   ],
   "published_model_coefficients": [
     {
+      "key": "psychiatric_unit",
       "factor": "Mental Health Unit",
-      "coefficient": -1.82,
+      "coefficient": -1.2373,
+      "se_hc3": 0.2187,
+      "t_stat": -5.658,
+      "p_value_num": 0.0,
       "p_value": "< 0.001",
       "direction": "protective"
     },
     {
+      "key": "active_programs",
       "factor": "Program Richness",
-      "coefficient": -0.62,
-      "p_value": "< 0.001",
-      "direction": "protective"
+      "coefficient": -0.2312,
+      "se_hc3": 0.1254,
+      "t_stat": -1.845,
+      "p_value_num": 0.065929,
+      "p_value": "= 0.066",
+      "direction": "neutral"
     },
     {
+      "key": "max_custody",
       "factor": "Max Custody Ratio",
-      "coefficient": -0.03,
-      "p_value": "< 0.001",
+      "coefficient": -0.016,
+      "se_hc3": 0.0065,
+      "t_stat": -2.457,
+      "p_value_num": 0.014481,
+      "p_value": "= 0.014",
       "direction": "protective"
     },
     {
+      "key": "occupancy",
       "factor": "Overcrowding",
-      "coefficient": 0.02,
-      "p_value": "= 0.012",
+      "coefficient": 0.0061,
+      "se_hc3": 0.0108,
+      "t_stat": 0.56,
+      "p_value_num": 0.575955,
+      "p_value": "= 0.576",
+      "direction": "neutral"
+    },
+    {
+      "key": "staff_ratio",
+      "factor": "Staff Ratio (per 100)",
+      "coefficient": 0.0683,
+      "se_hc3": 0.0214,
+      "t_stat": 3.185,
+      "p_value_num": 0.001576,
+      "p_value": "= 0.002",
       "direction": "risk"
     }
   ],
   "methodology_notes": {
-    "regression_vs_mapped_counts": "The map renders all 498 geocoded facilities (168 High Stress, 191 Standard, 139 Metrics Unavailable). The published multivariate regression coefficients were estimated offline on an inner-joined subset of n = 437 facilities with complete covariates and are displayed as static published results rather than live client-side calculations.",
+    "regression_vs_mapped_counts": "The map renders all 498 geocoded facilities (168 High Stress, 191 Standard, 139 Metrics Unavailable). Multivariate OLS with HC3 heteroskedasticity-robust standard errors is computed live in-browser on the verified subset of active filters (national baseline n = 359; linear R^2 = 0.1706, log-rate R^2 = 0.2261).",
     "prea_scaling": "All 359 verified PREA incident counts occur in exact multiples of 12 (12: 297, 24: 62), consistent with annualized or 12-month scaled reporting. The remaining 139 unmatched facilities have null PREA fields. Verified values are preserved verbatim without alteration.",
     "vintage_transparency": "Facility covariates correspond to the 2019 BJS Census of State and Federal Adult Correctional Facilities (CSFCF, published 2021) joined with 2019-2020 BJS Survey of Sexual Victimization (SSV) / PREA facility records preserved from the original Folium export (commit 97a219678272091acb86b96ac5d848248c3f7136). Upstream BJS catalog URLs and the facilities dataset SHA-256 checksum are audited weekly via automated provenance checks.",
     "duplicate_metrics": "Cross-state and cross-jurisdiction duplicate 8-metric profiles from the legacy name-only Folium join (49 collision groups covering 139 facilities, including 42 cross-state groups) have been eliminated via scripts/rebuild_facilities.py. 359 facilities retain verified unique metrics, while 139 facilities without a verified composite (name, state, jurisdiction) upstream BJS CSFCF & PREA match are marked 'unmatched' with null metric fields instead of exposing cloned values. Re-running scripts/rebuild_facilities.py with upstream --csfcf and --prea tables deterministically populates matched records and upstream facility IDs."
+  },
+  "regression_baseline": {
+    "linear_hc3": {
+      "sample_size": 359,
+      "df": 353,
+      "outcome": "linear",
+      "se_type": "HC3",
+      "r_squared": 0.1706,
+      "adj_r_squared": 0.1589,
+      "intercept": 1.0852,
+      "coefficients": [
+        {
+          "key": "psychiatric_unit",
+          "factor": "Mental Health Unit",
+          "coefficient": -1.2373,
+          "se_hc3": 0.2187,
+          "t_stat": -5.658,
+          "p_value_num": 0.0,
+          "p_value": "< 0.001",
+          "direction": "protective"
+        },
+        {
+          "key": "active_programs",
+          "factor": "Program Richness",
+          "coefficient": -0.2312,
+          "se_hc3": 0.1254,
+          "t_stat": -1.845,
+          "p_value_num": 0.065929,
+          "p_value": "= 0.066",
+          "direction": "neutral"
+        },
+        {
+          "key": "max_custody",
+          "factor": "Max Custody Ratio",
+          "coefficient": -0.016,
+          "se_hc3": 0.0065,
+          "t_stat": -2.457,
+          "p_value_num": 0.014481,
+          "p_value": "= 0.014",
+          "direction": "protective"
+        },
+        {
+          "key": "occupancy",
+          "factor": "Overcrowding",
+          "coefficient": 0.0061,
+          "se_hc3": 0.0108,
+          "t_stat": 0.56,
+          "p_value_num": 0.575955,
+          "p_value": "= 0.576",
+          "direction": "neutral"
+        },
+        {
+          "key": "staff_ratio",
+          "factor": "Staff Ratio (per 100)",
+          "coefficient": 0.0683,
+          "se_hc3": 0.0214,
+          "t_stat": 3.185,
+          "p_value_num": 0.001576,
+          "p_value": "= 0.002",
+          "direction": "risk"
+        }
+      ]
+    },
+    "log_hc3": {
+      "sample_size": 359,
+      "df": 353,
+      "outcome": "log",
+      "se_type": "HC3",
+      "r_squared": 0.2261,
+      "adj_r_squared": 0.2151,
+      "intercept": 0.9565,
+      "coefficients": [
+        {
+          "key": "psychiatric_unit",
+          "factor": "Mental Health Unit",
+          "coefficient": -0.3215,
+          "se_hc3": 0.0448,
+          "t_stat": -7.171,
+          "p_value_num": 0.0,
+          "p_value": "< 0.001",
+          "direction": "protective"
+        },
+        {
+          "key": "active_programs",
+          "factor": "Program Richness",
+          "coefficient": -0.0964,
+          "se_hc3": 0.0252,
+          "t_stat": -3.833,
+          "p_value_num": 0.00015,
+          "p_value": "< 0.001",
+          "direction": "protective"
+        },
+        {
+          "key": "max_custody",
+          "factor": "Max Custody Ratio",
+          "coefficient": -0.0037,
+          "se_hc3": 0.0011,
+          "t_stat": -3.451,
+          "p_value_num": 0.000626,
+          "p_value": "< 0.001",
+          "direction": "protective"
+        },
+        {
+          "key": "occupancy",
+          "factor": "Overcrowding",
+          "coefficient": 0.0004,
+          "se_hc3": 0.002,
+          "t_stat": 0.178,
+          "p_value_num": 0.858578,
+          "p_value": "= 0.859",
+          "direction": "neutral"
+        },
+        {
+          "key": "staff_ratio",
+          "factor": "Staff Ratio (per 100)",
+          "coefficient": 0.0141,
+          "se_hc3": 0.0024,
+          "t_stat": 5.848,
+          "p_value_num": 0.0,
+          "p_value": "< 0.001",
+          "direction": "risk"
+        }
+      ]
+    }
   }
 }
