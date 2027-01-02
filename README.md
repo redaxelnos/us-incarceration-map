@@ -13,7 +13,7 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 ### Key Capabilities
 
 - **Canvas-Accelerated Spatial Explorer:** Renders all 498 geocoded facilities with `preferCanvas: true` and lazy-bound popups/tooltips for fast startup and responsive pan/zoom across High Stress (`168`), Standard (`191`), and Metrics Unavailable / unmatched (`139`) tiers.
-- **Published Multivariate Regression Narrative:** Presents offline regression findings (`n = 437` facilities with complete covariates) highlighting protective institutional factors (mental health unit availability, program richness, max custody ratio) alongside overcrowding risk.
+- **Live Client-Side Multivariate Regression & Residual Mapping:** Computes exact OLS with **HC3 heteroskedasticity-robust standard errors** and Student-*t* *p*-values live in the browser on every active filter slice (national verified baseline `n = 359`; linear R² = `0.171`, `ln(1 + Rate)` R² = `0.226`), with outcome/SE toggles, a **Model Residual (`Actual - Pred`)** map coloring mode, live residual tiles in popups, and residual columns in CSV exports.
 - **Virtualized Facility Directory & Filtering:** Supports real-time search, jurisdiction and risk-tier filtering, and incremental checkbox synchronization inside a virtualized facility drawer without DOM bloat.
 - **Shareable URL State:** Persists active filters and map viewport coordinates in URL query parameters so analysts can share exact views.
 - **Data Quality & Duplicate-Metrics Transparency:** Explicitly distinguishes `359` facilities with verified unique 8-metric profiles from `139` unmatched facilities whose unverified legacy duplicate metrics have been cleared to `null`.
@@ -33,10 +33,11 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 | [`app.js`](app.js) | Leaflet Canvas map controller, virtualized facility directory, filter engine, and URL state synchronization. |
 | [`styles.css`](styles.css) | Application layout, responsive drawer styles, and accessible dark-theme styling. |
 | [`data/facilities.json`](data/facilities.json) | Geocoded dataset of 498 U.S. correctional facilities with population, occupancy, staffing, custody, and PREA fields. |
-| [`data/data_manifest.json`](data/data_manifest.json) | Machine-readable dataset provenance, SHA-256 checksum, vintage notes, collision summary, and published regression coefficients. |
+| [`data/data_manifest.json`](data/data_manifest.json) | Machine-readable dataset provenance, SHA-256 checksum, vintage notes, collision summary, and deterministic HC3 regression baseline (`n = 359`). |
 | [`verify_map.py`](verify_map.py) | Zero-dependency verifier checking HTML structure, raw/gzip payload budgets, Canvas rendering, and lazy popup/tooltip invariants. |
 | [`scripts/validate_data.py`](scripts/validate_data.py) | Validator checking `data/facilities.json` and `data/data_manifest.json` schema, US coordinate bounds, and aggregate counts. |
 | [`scripts/check_provenance.py`](scripts/check_provenance.py) | Upstream BJS/PREA catalog reachability and dataset checksum audit script. |
+| [`scripts/fetch_prea_updates.py`](scripts/fetch_prea_updates.py) | Zero-dependency official PREA/SSV catalog auditor and strict zero-imputation table normalizer for `rebuild_facilities.py`. |
 | [`scripts/verify_virtualization.py`](scripts/verify_virtualization.py) | Playwright end-to-end regression script verifying virtualized list DOM budgets and checkbox sync. |
 | [`portfolio-metadata.json`](portfolio-metadata.json) | Standardized GitHub repository metadata manifest (`description`, `topics`, `homepage_url`, `entrypoint`, `live_demo_status`). |
 | [`scripts/validate_readme_and_metadata.py`](scripts/validate_readme_and_metadata.py) | Zero-dependency CI validator checking README structure and `portfolio-metadata.json`. |
@@ -47,7 +48,7 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 | [`.github/workflows/docs-check.yml`](.github/workflows/docs-check.yml) | Read-only GitHub Actions workflow validating `README.md` and `portfolio-metadata.json`. |
 | [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml) | Automated GitHub Actions workflow syncing `portfolio-metadata.json` on pushes to `main` touching metadata or sync files (falling back to `--dry-run` with a warning if App credentials are absent) and manual `workflow_dispatch` using a short-lived GitHub App token (`Administration: write`). |
 | [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) | Validated, checksummed, and provenance-attested GitHub Pages deployment workflow. |
-| [`.github/workflows/data-refresh.yml`](.github/workflows/data-refresh.yml) | Weekly scheduled provenance audit checking upstream BJS/PREA links and dataset checksums. |
+| [`.github/workflows/data-refresh.yml`](.github/workflows/data-refresh.yml) | Weekly scheduled provenance audit & `--manifest-only` HC3 baseline sync, plus manual `workflow_dispatch` upstream rebuild support. |
 | [`tests/`](tests/) | Automated accessibility, URL state (Playwright), workflow security, and metadata tests. |
 | [`LICENSE`](LICENSE) | MIT License. |
 
@@ -101,7 +102,7 @@ Then open `http://127.0.0.1:8000/index.html` in your browser.
 
 ### Automated Provenance Verification
 
-- **Weekly Audit:** [`.github/workflows/data-refresh.yml`](.github/workflows/data-refresh.yml) runs every Monday at `06:00 UTC` (and via `workflow_dispatch`) to verify upstream BJS/PREA catalog reachability and the SHA-256 checksum of [`data/facilities.json`](data/facilities.json) without mutating facility records.
+- **Weekly Audit & Upstream Refresh:** [`.github/workflows/data-refresh.yml`](.github/workflows/data-refresh.yml) runs every Monday at `06:00 UTC` (and via `workflow_dispatch`) to sync the deterministic HC3 regression baseline (`scripts/rebuild_facilities.py --manifest-only`), verify upstream BJS/PREA catalog reachability, and audit the SHA-256 checksum of [`data/facilities.json`](data/facilities.json) without mutating facility records. Manual `workflow_dispatch` runs with `rebuild_upstream=true` rebuild both `data/facilities.json` and `data/data_manifest.json` from upstream `--csfcf` and `--prea` tables (or an official HTTPS `prea_source_url` normalized via `scripts/fetch_prea_updates.py`) into a review PR.
 
 ## License
 

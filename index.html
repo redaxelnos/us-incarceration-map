@@ -172,16 +172,26 @@
             </p>
           </section>
 
-          <!-- Published Model Coefficients Diverging Bar Chart -->
-          <section id="coefficients" class="chart-card" aria-label="Published model coefficients">
+          <!-- Live Multivariate Model Coefficients Diverging Bar Chart -->
+          <section id="coefficients" class="chart-card" aria-label="Live multivariate model coefficients">
             <div class="chart-header">
-              <h2 class="chart-title">Impact on PREA Abuse Rates (Published Model Coefficients)</h2>
-              <p id="regression-sample-note" class="chart-caption">
-                Published offline regression estimates (not live client-side calculations).
+              <h2 class="chart-title">Impact on PREA Abuse Rates (Live OLS Regression)</h2>
+              <div class="chart-controls">
+                <select id="regression-outcome-select" class="legend-select" aria-label="Regression outcome scale">
+                  <option value="linear" selected>Outcome: PREA Rate / 100</option>
+                  <option value="log">Outcome: ln(1 + PREA Rate)</option>
+                </select>
+                <select id="regression-se-select" class="legend-select" aria-label="Standard error estimator">
+                  <option value="hc3" selected>SE: HC3 Robust</option>
+                  <option value="ols">SE: Classical OLS</option>
+                </select>
+              </div>
+              <p id="regression-sample-note" class="chart-caption" aria-live="polite">
+                Computing live multivariate OLS regression on verified facilities…
               </p>
             </div>
             <div id="coefficients-chart" class="coefficients-list" role="list">
-              <!-- Populated dynamically from data/data_manifest.json -->
+              <!-- Populated live in-browser from verified facilities -->
             </div>
             <div class="chart-axis-legend">
               <span>&larr; Protective (Lower Risk)</span>
@@ -189,17 +199,18 @@
             </div>
             <p class="chart-glossary">
               <strong>PREA:</strong> Prison Rape Elimination Act &middot;
-              <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State and Federal Adult Correctional Facilities
+              <strong>BJS CSFCF:</strong> Bureau of Justice Statistics Census of State and Federal Adult Correctional Facilities &middot;
+              <strong>HC3:</strong> Heteroskedasticity-consistent robust standard errors
             </p>
           </section>
 
-          <!-- Key Analytical Findings -->
-          <section id="about" class="narrative-findings" aria-label="Key findings">
+          <!-- Key Analytical Findings (Updated Live With Active Cohort) -->
+          <section id="about" class="narrative-findings" aria-label="Key findings" aria-live="polite">
             <p>
-              Contrary to conventional policy assumptions, raw facility overcrowding (<span class="text-risk">+0.02</span>) exhibits a minimal direct coefficient on reported PREA abuse rates once clinical and programmatic infrastructure are controlled.
+              Across the 359 verified facilities with complete covariates, dedicated <span class="text-protective">Mental Health Units (-1.24, p &lt; 0.001)</span> emerge as the strongest protective factor associated with lower reported PREA rates once staffing, custody mix, occupancy, and work programs are held constant.
             </p>
             <p>
-              Dedicated <span class="text-protective">Mental Health Units (-1.82)</span> and higher <span class="text-protective">Program Richness (-0.62)</span> emerge as the strongest protective factors, substantially reducing institutional violence across state and federal facilities.
+              Under HC3 robust standard errors, raw occupancy (<span class="text-neutral">+0.01, p = 0.576</span>) is not independently significant; switch to <strong>ln(1 + PREA Rate)</strong> above to inspect skew-adjusted estimates where work program richness is also strongly protective.
             </p>
           </section>
         </div>
@@ -383,6 +394,7 @@
               <option value="max_custody">Max Custody (%)</option>
               <option value="active_programs">Active Programs</option>
               <option value="psychiatric_unit">Psychiatric Unit</option>
+              <option value="model_residual">Model Residual (Actual &minus; Pred)</option>
             </select>
           </div>
           <div id="legend-swatches" class="legend-swatches" aria-live="polite">

@@ -609,6 +609,18 @@ body {
   gap: 4px;
 }
 
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chart-controls .legend-select {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
 .chart-title {
   margin: 0;
   font-size: 0.9375rem;
@@ -772,6 +784,11 @@ body {
 
 .text-risk {
   color: var(--tertiary);
+  font-weight: 500;
+}
+
+.text-neutral {
+  color: var(--on-surface-variant);
   font-weight: 500;
 }
 
@@ -3397,7 +3414,7 @@ body {
 
 .fs-coeff-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
 }
 
@@ -3427,6 +3444,10 @@ body {
 
 .fs-coeff-risk {
   color: #b91c1c;
+}
+
+.fs-coeff-neutral {
+  color: #475569;
 }
 
 .fs-coeff-meta {

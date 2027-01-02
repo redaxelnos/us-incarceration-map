@@ -28,7 +28,10 @@
     "max_custody",
     "active_programs",
     "psychiatric_unit",
+    "model_residual",
   ]);
+  const VALID_REG_OUTCOMES = new Set(["linear", "log"]);
+  const VALID_REG_SE = new Set(["hc3", "ols"]);
 
   const STATE_ABBR_MAP = {
     ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
@@ -66,6 +69,7 @@
     "max_custody",
     "prea_incidents",
     "prea_rate",
+    "model_residual",
   ]);
 
   const NUMERIC_SORT_KEYS = new Set([
@@ -76,6 +80,7 @@
     "max_custody",
     "prea_incidents",
     "prea_rate",
+    "model_residual",
   ]);
 
   const VALID_STATE_SORT_KEYS = new Set([
@@ -167,6 +172,19 @@
     autocompleteActiveIndex: -1,
     validStates: new Set(),
     isRestoringUrl: true,
+    regression: {
+      outcome: "linear",
+      seType: "hc3",
+      predictors: [
+        "psychiatric_unit",
+        "active_programs",
+        "max_custody",
+        "occupancy",
+        "staff_ratio",
+      ],
+      result: null,
+      predictionsById: new Map(),
+    },
     filters: {
       query: "",
       verification: "all",
@@ -1407,19 +1425,370 @@
 
     const sampleNoteEl = document.getElementById("regression-sample-note");
     if (sampleNoteEl) {
-      sampleNoteEl.textContent = `Published offline multivariate regression (n = ${formatNumber(manifest.regression_sample_size)} inner-joined facilities); static reference values, not live calculations.`;
+      sampleNoteEl.textContent = `Baseline verified OLS (HC3 SE, n = ${formatNumber(manifest.regression_sample_size)}); recalculates live with active filters.`;
     }
 
     renderCoefficientsChart(manifest.published_model_coefficients || []);
+  }
+
+  const REGRESSION_LABELS = {
+    psychiatric_unit: "Mental Health Unit",
+    active_programs: "Program Richness",
+    max_custody: "Max Custody Ratio",
+    occupancy: "Overcrowding",
+    staff_ratio: "Staff Ratio (per 100)",
+  };
+
+  function logGamma(z) {
+    const p = [
+      676.5203681218851, -1259.1392167224028, 771.32342877765313,
+      -176.61502916214059, 12.507343278686905, -0.13857109526572012,
+      9.9843695780195716e-6, 1.5056327351493116e-7,
+    ];
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+    z -= 1;
+    let x = 0.99999999999980993;
+    for (let i = 0; i < p.length; i++) x += p[i] / (z + i + 1);
+    const t = z + p.length - 0.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+
+  function betacf(a, b, x) {
+    const MAXIT = 200;
+    const EPS = 3e-12;
+    const FPMIN = 1e-30;
+    const qab = a + b;
+    const qap = a + 1;
+    const qam = a - 1;
+    let c = 1;
+    let d = 1 - (qab * x) / qap;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= MAXIT; m++) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+      d = 1 + aa * d;
+      if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + aa / c;
+      if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d;
+      h *= d * c;
+      aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+      d = 1 + aa * d;
+      if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + aa / c;
+      if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < EPS) break;
+    }
+    return h;
+  }
+
+  function twoTailedTPValue(tVal, df) {
+    if (!Number.isFinite(tVal) || df <= 0) return NaN;
+    const x = df / (df + tVal * tVal);
+    const a = df / 2;
+    const b = 0.5;
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(
+      logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x)
+    );
+    return x < (a + 1) / (a + b + 2)
+      ? (bt * betacf(a, b, x)) / a
+      : 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+
+  function invertMatrix(matrix) {
+    const n = matrix.length;
+    const aug = matrix.map((row, i) => [
+      ...row,
+      ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)),
+    ]);
+    for (let col = 0; col < n; col++) {
+      let pivot = col;
+      for (let r = col + 1; r < n; r++) {
+        if (Math.abs(aug[r][col]) > Math.abs(aug[pivot][col])) pivot = r;
+      }
+      if (Math.abs(aug[pivot][col]) < 1e-12) return null;
+      [aug[col], aug[pivot]] = [aug[pivot], aug[col]];
+      const div = aug[col][col];
+      for (let j = 0; j < 2 * n; j++) aug[col][j] /= div;
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const factor = aug[r][col];
+        for (let j = 0; j < 2 * n; j++) aug[r][j] -= factor * aug[col][j];
+      }
+    }
+    return aug.map((row) => row.slice(n));
+  }
+
+  function fitLiveOls(facilities, options) {
+    const opts = options || {};
+    const outcome = opts.outcome === "log" ? "log" : "linear";
+    const seType = opts.seType === "ols" ? "ols" : "hc3";
+    const requestedPreds = Array.isArray(opts.predictors)
+      ? opts.predictors
+      : state.regression.predictors;
+
+    const rows = (Array.isArray(facilities) ? facilities : []).filter(
+      (f) =>
+        !isUnmatchedFacility(f) &&
+        !isFlaggedDuplicate(f) &&
+        f.prea_rate !== null &&
+        Number.isFinite(f.prea_rate) &&
+        requestedPreds.every((key) => f[key] !== null && f[key] !== undefined)
+    );
+
+    const n = rows.length;
+    const toNum = (f, key) =>
+      typeof f[key] === "boolean" ? (f[key] ? 1 : 0) : Number(f[key]);
+
+    const activePreds = requestedPreds.filter((key) => {
+      if (n < 2) return false;
+      let min = Infinity;
+      let max = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const v = toNum(rows[i], key);
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      return max - min > 1e-9;
+    });
+
+    const k = activePreds.length + 1;
+    if (n <= k + 1 || activePreds.length === 0) {
+      return {
+        ok: false,
+        sampleSize: n,
+        outcome,
+        seType,
+        error: `Insufficient verified facilities with varying covariates (n = ${n}) to estimate live OLS.`,
+        coefficients: [],
+        predictionsById: new Map(),
+      };
+    }
+
+    const X = rows.map((f) => [1, ...activePreds.map((key) => toNum(f, key))]);
+    const y = rows.map((f) => (outcome === "log" ? Math.log1p(f.prea_rate) : f.prea_rate));
+
+    const xtx = Array.from({ length: k }, () => Array(k).fill(0));
+    const xty = Array(k).fill(0);
+    for (let i = 0; i < n; i++) {
+      for (let a = 0; a < k; a++) {
+        xty[a] += X[i][a] * y[i];
+        for (let b = 0; b < k; b++) xtx[a][b] += X[i][a] * X[i][b];
+      }
+    }
+
+    const xtxInv = invertMatrix(xtx);
+    if (!xtxInv) {
+      return {
+        ok: false,
+        sampleSize: n,
+        outcome,
+        seType,
+        error: "Collinear covariates in current filter slice; broaden filters to estimate live OLS.",
+        coefficients: [],
+        predictionsById: new Map(),
+      };
+    }
+
+    const beta = xtxInv.map((row) => row.reduce((s, v, j) => s + v * xty[j], 0));
+    const yhat = X.map((xi) => xi.reduce((s, v, j) => s + v * beta[j], 0));
+    const resid = y.map((yi, i) => yi - yhat[i]);
+
+    const yMean = y.reduce((a, b) => a + b, 0) / n;
+    const sse = resid.reduce((s, e) => s + e * e, 0);
+    const sst = y.reduce((s, yi) => s + (yi - yMean) ** 2, 0);
+    const rSquared = sst > 0 ? 1 - sse / sst : 0;
+    const adjRSquared = 1 - ((1 - rSquared) * (n - 1)) / (n - k);
+
+    let cov;
+    if (seType === "hc3") {
+      const meat = Array.from({ length: k }, () => Array(k).fill(0));
+      for (let i = 0; i < n; i++) {
+        let h = 0;
+        for (let a = 0; a < k; a++) {
+          let tmp = 0;
+          for (let b = 0; b < k; b++) tmp += xtxInv[a][b] * X[i][b];
+          h += X[i][a] * tmp;
+        }
+        const denom = Math.max(1e-6, 1 - h);
+        const w = (resid[i] * resid[i]) / (denom * denom);
+        for (let a = 0; a < k; a++) {
+          for (let b = 0; b < k; b++) meat[a][b] += w * X[i][a] * X[i][b];
+        }
+      }
+      const left = Array.from({ length: k }, (_, a) =>
+        Array.from({ length: k }, (_, b) =>
+          xtxInv[a].reduce((s, v, m) => s + v * meat[m][b], 0)
+        )
+      );
+      cov = Array.from({ length: k }, (_, a) =>
+        Array.from({ length: k }, (_, b) =>
+          left[a].reduce((s, v, m) => s + v * xtxInv[m][b], 0)
+        )
+      );
+    } else {
+      const s2 = sse / (n - k);
+      cov = xtxInv.map((row) => row.map((v) => v * s2));
+    }
+
+    const df = n - k;
+    const coefficients = activePreds.map((key, idx) => {
+      const cIdx = idx + 1;
+      const coef = beta[cIdx];
+      const se = Math.sqrt(Math.max(0, cov[cIdx][cIdx]));
+      const tStat = se > 0 ? coef / se : NaN;
+      const pVal = twoTailedTPValue(tStat, df);
+      return {
+        key,
+        factor: REGRESSION_LABELS[key] || key,
+        coefficient: coef,
+        se,
+        tStat,
+        pValueNum: pVal,
+        p_value: pVal < 0.001 ? "< 0.001" : `= ${pVal.toFixed(3)}`,
+        direction: pVal >= 0.05 ? "neutral" : coef > 0 ? "risk" : "protective",
+      };
+    });
+
+    const predictionsById = new Map();
+    for (let i = 0; i < n; i++) {
+      const predRate = outcome === "log" ? Math.expm1(yhat[i]) : yhat[i];
+      const actualRate = rows[i].prea_rate;
+      predictionsById.set(rows[i].id, {
+        predicted: predRate,
+        residual: actualRate - predRate,
+      });
+    }
+
+    return {
+      ok: true,
+      sampleSize: n,
+      df,
+      outcome,
+      seType,
+      rSquared,
+      adjRSquared,
+      intercept: beta[0],
+      smallSampleWarning: n < 30,
+      droppedZeroVar: requestedPreds.filter((key) => !activePreds.includes(key)),
+      coefficients,
+      predictionsById,
+    };
+  }
+
+  function renderLiveFindings(liveReg) {
+    const aboutEl = document.getElementById("about");
+    if (!aboutEl) return;
+    if (!liveReg || !liveReg.ok) {
+      aboutEl.innerHTML = `<p>${escapeHtml(
+        (liveReg && liveReg.error) || "Broaden active filters to view live multivariate findings."
+      )}</p>`;
+      return;
+    }
+
+    const sigProtective = liveReg.coefficients
+      .filter((c) => c.direction === "protective")
+      .sort((a, b) => Math.abs(b.coefficient) - Math.abs(a.coefficient));
+    const sigRisk = liveReg.coefficients
+      .filter((c) => c.direction === "risk")
+      .sort((a, b) => Math.abs(b.coefficient) - Math.abs(a.coefficient));
+    const nonSig = liveReg.coefficients.filter((c) => c.direction === "neutral");
+
+    const unitLabel =
+      liveReg.outcome === "log" ? "ln(1 + PREA Rate)" : "PREA allegations per 100 inmates";
+
+    const p1 = sigProtective.length
+      ? `Across <strong>${formatNumber(liveReg.sampleSize)} verified facilities</strong> (${escapeHtml(
+          liveReg.seType.toUpperCase()
+        )} SE), statistically significant protective predictors on ${escapeHtml(unitLabel)} include ${sigProtective
+          .map(
+            (c) =>
+              `<span class="text-protective">${escapeHtml(c.factor)} (${c.coefficient.toFixed(
+                2
+              )}, p ${escapeHtml(c.p_value)})</span>`
+          )
+          .join(", ")}.`
+      : `In this filtered cohort (<strong>n = ${formatNumber(
+          liveReg.sampleSize
+        )}</strong>), no covariates reach protective significance at p &lt; 0.05.`;
+
+    const riskPart = sigRisk.length
+      ? `Significant positive risk correlates: ${sigRisk
+          .map(
+            (c) =>
+              `<span class="text-risk">${escapeHtml(c.factor)} (+${c.coefficient.toFixed(
+                2
+              )}, p ${escapeHtml(c.p_value)})</span>`
+          )
+          .join(", ")}. `
+      : "";
+    const nsPart = nonSig.length
+      ? `Not statistically significant (p &ge; 0.05): ${nonSig
+          .map(
+            (c) =>
+              `${escapeHtml(c.factor)} (${c.coefficient >= 0 ? "+" : ""}${c.coefficient.toFixed(
+                2
+              )}, p ${escapeHtml(c.p_value)})`
+          )
+          .join(", ")}.`
+      : "";
+
+    aboutEl.innerHTML = `<p>${p1}</p><p>${riskPart}${nsPart}</p>`;
+  }
+
+  function renderLiveRegressionPanel(liveReg) {
+    const sampleNoteEl = document.getElementById("regression-sample-note");
+    if (!liveReg || !liveReg.ok) {
+      if (sampleNoteEl) {
+        sampleNoteEl.textContent =
+          (liveReg && liveReg.error) || "Live regression unavailable for current slice.";
+      }
+      renderCoefficientsChart([]);
+      renderLiveFindings(liveReg);
+      return;
+    }
+
+    const modeLabel = liveReg.outcome === "log" ? "ln(1 + Rate)" : "Rate / 100";
+    const seLabel = liveReg.seType.toUpperCase();
+    const warnSuffix = liveReg.smallSampleWarning
+      ? " · Small sample (n < 30): exploratory only."
+      : "";
+    const droppedSuffix = liveReg.droppedZeroVar.length
+      ? ` · Constant covariate(s) excluded: ${liveReg.droppedZeroVar
+          .map((k) => REGRESSION_LABELS[k] || k)
+          .join(", ")}.`
+      : "";
+
+    if (sampleNoteEl) {
+      sampleNoteEl.textContent =
+        `Live OLS (${modeLabel}, ${seLabel} SE) on n = ${formatNumber(liveReg.sampleSize)} verified facilities ` +
+        `· R² = ${liveReg.rSquared.toFixed(3)} (Adj. R² = ${liveReg.adjRSquared.toFixed(3)})${warnSuffix}${droppedSuffix}`;
+    }
+
+    renderCoefficientsChart(liveReg.coefficients);
+    renderLiveFindings(liveReg);
   }
 
   function renderCoefficientsChart(coefficients) {
     const container = document.getElementById("coefficients-chart");
     if (!container) return;
 
+    if (!Array.isArray(coefficients) || coefficients.length === 0) {
+      container.innerHTML =
+        '<div class="coef-row" role="listitem"><span class="coef-factor">Broaden filters to estimate multivariate coefficients.</span></div>';
+      return;
+    }
+
     const maxAbs = Math.max(
       ...coefficients.map((c) => Math.abs(Number(c.coefficient) || 0)),
-      2.0
+      0.5
     );
 
     container.innerHTML = coefficients
@@ -1427,11 +1796,13 @@
         const val = Number(item.coefficient);
         const absPct = Math.max(3, Math.min(95, (Math.abs(val) / maxAbs) * 95));
         const formattedVal = val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
-        let toneClass = "is-protective";
-        if (val > 0) {
+        let toneClass = "is-neutral";
+        if (item.direction === "risk") {
           toneClass = "is-risk";
-        } else if (Math.abs(val) < 0.1) {
-          toneClass = "is-neutral";
+        } else if (item.direction === "protective") {
+          toneClass = "is-protective";
+        } else if (!item.direction) {
+          toneClass = val > 0 ? "is-risk" : Math.abs(val) < 0.1 ? "is-neutral" : "is-protective";
         }
 
         const leftBar =
@@ -2061,6 +2432,23 @@
               <span class="popup-rate">(${escapeHtml(ratePer100)} / 100 inmates)</span>
             </span>
           </div>
+          ${(() => {
+            const predObj = state.regression.predictionsById.get(facility.id);
+            if (!predObj) return "";
+            const tone =
+              predObj.residual > 0.5
+                ? "is-alert"
+                : predObj.residual < -0.5
+                ? "is-positive"
+                : "";
+            return `<div class="popup-tile popup-tile-wide">
+            <span class="popup-tile-label">Live Model Residual (Actual &minus; Pred)</span>
+            <span class="popup-tile-value ${tone} tabular-nums">
+              ${escapeHtml(formatSignedFixed2(predObj.residual))}
+              <span class="popup-rate">(Pred ${escapeHtml(formatFixed2(predObj.predicted))} / 100)</span>
+            </span>
+          </div>`;
+          })()}
         </div>
         <div class="popup-source-note">
           <span>Source: BJS Census (CSFCF) &amp; PREA</span>
@@ -2549,6 +2937,69 @@
         },
       ]),
     },
+    model_residual: {
+      label: "Model Residual (Actual − Pred)",
+      formatTooltip: (f) => {
+        const res = state.regression.predictionsById.get(f.id);
+        return res
+          ? `Model Residual: ${formatSignedFixed2(res.residual)} (Pred ${formatFixed2(res.predicted)}/100)`
+          : "Model Residual: Unavailable for current slice";
+      },
+      getBinKey: (f) => {
+        const res = state.regression.predictionsById.get(f.id);
+        if (!res || !Number.isFinite(res.residual)) return "near_zero";
+        if (res.residual <= -1.0) return "much_lower";
+        if (res.residual < -0.25) return "lower";
+        if (res.residual <= 0.5) return "near_zero";
+        if (res.residual <= 2.0) return "higher";
+        return "much_higher";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "much_lower",
+          label: "≤ −1.0 (Better)",
+          darkFill: "#10b981",
+          darkStroke: "#d1fae5",
+          lightFill: "#047857",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "lower",
+          label: "−1.0 to −0.25",
+          darkFill: "#2dd4bf",
+          darkStroke: "#ccfbf1",
+          lightFill: "#0f766e",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "near_zero",
+          label: "−0.25 to +0.5",
+          darkFill: "#94a3b8",
+          darkStroke: "#e2e8f0",
+          lightFill: "#475569",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "higher",
+          label: "+0.5 to +2.0",
+          darkFill: "#fb923c",
+          darkStroke: "#ffedd5",
+          lightFill: "#c2410c",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "much_higher",
+          label: "> +2.0 (Oversight)",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+      ]),
+    },
   };
 
   function getMarkerPalette() {
@@ -2677,7 +3128,9 @@
       minOccupancy > 0 ||
       programs !== "all" ||
       minPrea > 0 ||
-      state.colorBy !== DEFAULT_COLOR_BY;
+      state.colorBy !== DEFAULT_COLOR_BY ||
+      state.regression.outcome !== "linear" ||
+      state.regression.seType !== "hc3";
 
     const resetBtn = document.getElementById("reset-filters-btn");
     if (resetBtn) {
@@ -3125,6 +3578,12 @@
     }
     if (state.colorBy !== DEFAULT_COLOR_BY) {
       params.set("colorBy", state.colorBy);
+    }
+    if (state.regression.outcome !== "linear") {
+      params.set("regOutcome", state.regression.outcome);
+    }
+    if (state.regression.seType !== "hc3") {
+      params.set("regSe", state.regression.seType);
     }
 
     if (state.map) {
@@ -4240,6 +4699,24 @@
     state.filteredMetrics = computeAggregateMetrics(filtered);
     state.stateRollups = computeStateRollups(filtered, state.nationalBaseline);
 
+    const liveReg = fitLiveOls(filtered, {
+      outcome: state.regression.outcome,
+      seType: state.regression.seType,
+      predictors: state.regression.predictors,
+    });
+    state.regression.result = liveReg;
+    state.regression.predictionsById = liveReg.predictionsById;
+    for (let i = 0; i < state.facilities.length; i++) {
+      const fac = state.facilities[i];
+      const predObj = liveReg.predictionsById.get(fac.id);
+      fac.model_predicted = predObj ? predObj.predicted : null;
+      fac.model_residual = predObj ? predObj.residual : null;
+    }
+    if (state.colorBy === "model_residual") {
+      applyMarkerStyles();
+    }
+    renderLiveRegressionPanel(liveReg);
+
     renderMarkers(filtered);
     renderMapLegend(filtered);
     updateTableMetadata();
@@ -4479,6 +4956,8 @@
       "Collision Group",
       "Data Quality Note",
       "Source",
+      "Live Model Predicted Rate",
+      "Live Model Residual",
     ];
 
     const lines = [headers.map(csvEscape).join(",")];
@@ -4518,6 +4997,12 @@
           f.collision_group_id || "",
           qualityNote,
           "BJS CSFCF",
+          !unmatched && f.model_predicted !== null && f.model_predicted !== undefined
+            ? formatFixed2(f.model_predicted)
+            : "",
+          !unmatched && f.model_residual !== null && f.model_residual !== undefined
+            ? formatSignedFixed2(f.model_residual)
+            : "",
         ]
           .map(csvEscape)
           .join(",")
@@ -4775,14 +5260,23 @@
     const lastVerified = formatManifestDate(manifest.last_verified);
     const datasetSha256 = manifest.dataset_sha256 || "Unavailable";
     const sources = Array.isArray(manifest.sources) ? manifest.sources : [];
-    const regressionSampleSize = manifest.regression_sample_size || 437;
-    const publishedCoeffs = Array.isArray(manifest.published_model_coefficients)
+    const liveReg = state.regression && state.regression.result && state.regression.result.ok
+      ? state.regression.result
+      : null;
+    const regressionSampleSize = liveReg
+      ? liveReg.sampleSize
+      : manifest.regression_sample_size || 359;
+    const publishedCoeffs = liveReg
+      ? liveReg.coefficients
+      : Array.isArray(manifest.published_model_coefficients)
       ? manifest.published_model_coefficients
       : [];
-    const regressionNote =
-      (manifest.methodology_notes &&
-        manifest.methodology_notes.regression_vs_mapped_counts) ||
-      `Published offline multivariate regression (n = ${regressionSampleSize} inner-joined facilities); static reference values, not live calculations.`;
+    const regressionIsLive = Boolean(liveReg);
+    const regressionNote = liveReg
+      ? `Live client-side OLS (${liveReg.outcome === "log" ? "ln(1 + Rate)" : "PREA Rate / 100"}, ${liveReg.seType.toUpperCase()} SE) estimated on n = ${formatNumber(liveReg.sampleSize)} verified facilities in the active view (R² = ${liveReg.rSquared.toFixed(3)}, Adj. R² = ${liveReg.adjRSquared.toFixed(3)}).`
+      : (manifest.methodology_notes &&
+          manifest.methodology_notes.regression_vs_mapped_counts) ||
+        `Baseline multivariate regression (n = ${regressionSampleSize} verified facilities).`;
 
     const candidateState = getFactSheetCandidateState(opts.stateName);
     const candidateFacility = getFactSheetCandidateFacility(opts.facilityId);
@@ -5279,6 +5773,7 @@
         sampleSize: regressionSampleSize,
         note: regressionNote,
         coefficients: publishedCoeffs,
+        isLive: regressionIsLive,
       },
       provenance: {
         datasetVersion,
@@ -5351,8 +5846,8 @@
       coeffs.length > 0
         ? '<section class="fs-regression-box" aria-label="Published regression context">' +
           '<div class="fs-section-head">' +
-          '<h2 class="fs-section-title">Published Regression Context (Static Reference)</h2>' +
-          `<span class="fs-section-meta">Offline multivariate model (n = ${escapeHtml(String(model.regressionContext.sampleSize))})</span>` +
+          `<h2 class="fs-section-title">${model.regressionContext.isLive ? "Live Multivariate Regression Context (HC3 Robust SE)" : "Multivariate Regression Context"}</h2>` +
+          `<span class="fs-section-meta">${model.regressionContext.isLive ? "Live client-side OLS" : "Verified baseline model"} (n = ${escapeHtml(String(model.regressionContext.sampleSize))})</span>` +
           "</div>" +
           `<p class="fs-regression-note">${escapeHtml(model.regressionContext.note)}</p>` +
           '<div class="fs-coeff-grid">' +
@@ -5361,8 +5856,17 @@
               const val = Number(item.coefficient);
               const valText = val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
               const toneCls =
-                item.direction === "risk" ? "fs-coeff-risk" : "fs-coeff-protective";
-              const dirLabel = item.direction === "risk" ? "Risk factor" : "Protective";
+                item.direction === "risk"
+                  ? "fs-coeff-risk"
+                  : item.direction === "neutral"
+                  ? "fs-coeff-neutral"
+                  : "fs-coeff-protective";
+              const dirLabel =
+                item.direction === "risk"
+                  ? "Risk factor"
+                  : item.direction === "neutral"
+                  ? "Not significant"
+                  : "Protective";
               return (
                 '<div class="fs-coeff-card">' +
                 `<div class="fs-coeff-factor">${escapeHtml(item.factor)}</div>` +
@@ -5471,11 +5975,12 @@
       ".fs-callout p{margin:4px 0 0}" +
       ".fs-regression-box{padding:13px 15px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc}" +
       ".fs-regression-note{margin:4px 0 10px;font-size:11.5px;color:#475569}" +
-      ".fs-coeff-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}" +
+      ".fs-coeff-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}" +
       ".fs-coeff-card{padding:8px 10px;border-radius:6px;border:1px solid #e2e8f0;background:#ffffff}" +
       ".fs-coeff-factor{font-size:11px;font-weight:600;color:#334155}" +
       ".fs-coeff-val{margin-top:2px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}" +
       ".fs-coeff-protective{color:#047857}" +
+      ".fs-coeff-neutral{color:#475569}" +
       ".fs-coeff-risk{color:#b91c1c}" +
       ".fs-coeff-meta{font-size:10.5px;color:#64748b}" +
       ".fs-footer{padding-top:14px;border-top:1px solid #cbd5e1;font-size:11.5px;color:#475569;display:flex;flex-direction:column;gap:6px}" +
@@ -5867,6 +6372,30 @@
       });
     }
 
+    const regOutcomeSelect = document.getElementById("regression-outcome-select");
+    if (regOutcomeSelect) {
+      regOutcomeSelect.addEventListener("change", (e) => {
+        const next = VALID_REG_OUTCOMES.has(e.target.value) ? e.target.value : "linear";
+        state.regression.outcome = next;
+        flushSearchFilter();
+        announce(
+          `Recalculated live regression using ${next === "log" ? "log-transformed PREA rate" : "linear PREA rate per 100 inmates"}.`
+        );
+      });
+    }
+
+    const regSeSelect = document.getElementById("regression-se-select");
+    if (regSeSelect) {
+      regSeSelect.addEventListener("change", (e) => {
+        const next = VALID_REG_SE.has(e.target.value) ? e.target.value : "hc3";
+        state.regression.seType = next;
+        flushSearchFilter();
+        announce(
+          `Recalculated live regression standard errors using ${next === "hc3" ? "HC3 robust" : "classical OLS"} estimator.`
+        );
+      });
+    }
+
     // Unified collapse/expand toggle for the floating filter bar (desktop and mobile)
     const toggleFiltersBtn = document.getElementById("toggle-filters-btn");
     if (toggleFiltersBtn && filterBarEl) {
@@ -5962,6 +6491,10 @@
       if (preaSelect) preaSelect.value = "0";
       state.colorBy = DEFAULT_COLOR_BY;
       if (colorBySelect) colorBySelect.value = DEFAULT_COLOR_BY;
+      state.regression.outcome = "linear";
+      state.regression.seType = "hc3";
+      if (regOutcomeSelect) regOutcomeSelect.value = "linear";
+      if (regSeSelect) regSeSelect.value = "hc3";
       applyMarkerStyles();
       closeAutocomplete();
       clearFacilitySelection({ closePopup: true, syncUrl: false });
@@ -6619,6 +7152,27 @@
     if (colorBySelect) {
       colorBySelect.value = state.colorBy;
     }
+
+    const rawRegOutcome = params.get("regOutcome");
+    state.regression.outcome =
+      rawRegOutcome && VALID_REG_OUTCOMES.has(rawRegOutcome.trim().toLowerCase())
+        ? rawRegOutcome.trim().toLowerCase()
+        : "linear";
+    const regOutcomeSelect = document.getElementById("regression-outcome-select");
+    if (regOutcomeSelect) {
+      regOutcomeSelect.value = state.regression.outcome;
+    }
+
+    const rawRegSe = params.get("regSe");
+    state.regression.seType =
+      rawRegSe && VALID_REG_SE.has(rawRegSe.trim().toLowerCase())
+        ? rawRegSe.trim().toLowerCase()
+        : "hc3";
+    const regSeSelect = document.getElementById("regression-se-select");
+    if (regSeSelect) {
+      regSeSelect.value = state.regression.seType;
+    }
+
     applyMarkerStyles();
 
     const verificationParam = params.get("verification");
@@ -6798,6 +7352,7 @@
         setColorBy,
         applyBasemapMarkerPalette,
         buildTooltipHtml,
+        fitLiveOls,
         getFacilityIndex: () => state.facilityIndex,
       };
     } catch (err) {
