@@ -373,17 +373,31 @@
 
         <!-- Bottom-Left Compact Map Legend -->
         <aside id="map-legend" class="map-legend" aria-label="Map legend">
-          <div class="legend-item">
-            <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
-            <span id="legend-high-label">High Stress (Dashed Ring)</span>
+          <div class="legend-control">
+            <label class="legend-control-label" for="color-by-select">Color by</label>
+            <select id="color-by-select" class="legend-select" aria-label="Color markers by metric">
+              <option value="risk_tier" selected>Risk Tier</option>
+              <option value="occupancy">Occupancy (%)</option>
+              <option value="staff_ratio">Staff per 100</option>
+              <option value="prea_incidents">PREA Incidents</option>
+              <option value="max_custody">Max Custody (%)</option>
+              <option value="active_programs">Active Programs</option>
+              <option value="psychiatric_unit">Psychiatric Unit</option>
+            </select>
           </div>
-          <div class="legend-item">
-            <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
-            <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
-          </div>
-          <div class="legend-item">
-            <span class="legend-dot legend-dot-unmatched" aria-hidden="true"></span>
-            <span id="legend-unmatched-label">Metrics Unavailable</span>
+          <div id="legend-swatches" class="legend-swatches" aria-live="polite">
+            <div class="legend-item">
+              <span class="legend-dot legend-dot-high" aria-hidden="true"></span>
+              <span id="legend-high-label">High Stress (Dashed Ring)</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-dot legend-dot-standard" aria-hidden="true"></span>
+              <span id="legend-standard-label">Standard Facility (Solid Ring)</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-dot legend-dot-unmatched" aria-hidden="true"></span>
+              <span id="legend-unmatched-label">Metrics Unavailable</span>
+            </div>
           </div>
           <div class="legend-item legend-size">
             <span class="legend-ring legend-ring-sm" aria-hidden="true"></span>

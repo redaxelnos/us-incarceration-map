@@ -19,6 +19,16 @@
   const VALID_MIN_OCCUPANCY = new Set([75, 90, 100, 125, 150]);
   const VALID_PROGRAMS = new Set(["0", "1", "2", "3", "4"]);
   const VALID_MIN_PREA = new Set([12, 24]);
+  const DEFAULT_COLOR_BY = "risk_tier";
+  const VALID_COLOR_BY = new Set([
+    "risk_tier",
+    "occupancy",
+    "staff_ratio",
+    "prea_incidents",
+    "max_custody",
+    "active_programs",
+    "psychiatric_unit",
+  ]);
 
   const STATE_ABBR_MAP = {
     ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
@@ -121,6 +131,8 @@
     keyboardFocusFacilityId: null,
     keyboardFocusRing: null,
     basemapTheme: "dark",
+    colorBy: DEFAULT_COLOR_BY,
+    hasAppliedFilters: false,
     activeTooltipMarker: null,
     tooltipCloseTimer: null,
     autocompleteAnnounceTimer: null,
@@ -1317,20 +1329,7 @@
       }
     }
 
-    const legendHighEl = document.getElementById("legend-high-label");
-    if (legendHighEl) {
-      legendHighEl.textContent = `High Stress (Dashed Ring, ${formatNumber(highCount)})`;
-    }
-
-    const legendStdEl = document.getElementById("legend-standard-label");
-    if (legendStdEl) {
-      legendStdEl.textContent = `Standard Facility (Solid Ring, ${formatNumber(standardCount)})`;
-    }
-
-    const legendUnmatchedEl = document.getElementById("legend-unmatched-label");
-    if (legendUnmatchedEl) {
-      legendUnmatchedEl.textContent = `Metrics Unavailable (${formatNumber(unmatchedCount)})`;
-    }
+    renderMapLegend();
 
     const tierSelect = document.getElementById("filter-tier");
     if (tierSelect) {
@@ -1884,12 +1883,18 @@
     const flagLine = isFlaggedDuplicate(facility)
       ? `<div class="tooltip-flag">Unverified duplicate metrics (${formatNumber(facility.collisionGroupSize)} facilities share values)</div>`
       : "";
+    const activeMetric = COLOR_METRICS[state.colorBy] || COLOR_METRICS[DEFAULT_COLOR_BY];
+    const metricHighlightLine =
+      state.colorBy !== DEFAULT_COLOR_BY && activeMetric && typeof activeMetric.formatTooltip === "function"
+        ? `<div class="tooltip-metric-highlight">${escapeHtml(activeMetric.formatTooltip(facility))}</div>`
+        : "";
 
     return `
       <div class="tooltip-title">${escapeHtml(facility.name)}</div>
+      ${metricHighlightLine}
       <div class="tooltip-meta">
-        ${escapeHtml(facility.state)} &middot; <span class="${tierClass}">${tierLabel}</span> &middot;
-        Pop: ${formatNumber(facility.population)} &middot; PREA: ${formatNumber(facility.prea_incidents)} (${formatFixed2(facility.prea_rate)}/100)
+        ${escapeHtml(facility.state)} &middot; <span class="${tierClass}">${escapeHtml(tierLabel)}</span> &middot;
+        Pop: ${escapeHtml(formatNumber(facility.population))} &middot; PREA: ${escapeHtml(formatNumber(facility.prea_incidents))} (${escapeHtml(formatFixed2(facility.prea_rate))}/100)
       </div>
       ${flagLine}
     `;
@@ -2066,80 +2071,464 @@
     `;
   }
 
+  const INACTIVE_OUTER_RING_STYLE = {
+    stroke: false,
+    fill: false,
+    opacity: 0,
+    fillOpacity: 0,
+    dashArray: null,
+    interactive: false,
+  };
+
+  function makeVisualStyle(fillColor, color, opts) {
+    const o = opts || {};
+    return {
+      stroke: true,
+      fill: true,
+      color,
+      weight: o.weight != null ? o.weight : 1.5,
+      opacity: o.opacity != null ? o.opacity : 0.95,
+      dashArray: o.dashArray !== undefined ? o.dashArray : null,
+      fillColor,
+      fillOpacity: o.fillOpacity != null ? o.fillOpacity : 0.85,
+      interactive: false,
+    };
+  }
+
+  function makeOuterRingStyle(color, opts) {
+    const o = opts || {};
+    return {
+      stroke: true,
+      fill: false,
+      color,
+      weight: o.weight != null ? o.weight : 1.5,
+      opacity: o.opacity != null ? o.opacity : 0.9,
+      dashArray: o.dashArray !== undefined ? o.dashArray : "4, 3",
+      fillOpacity: 0,
+      interactive: false,
+    };
+  }
+
   const MARKER_PALETTES = {
     dark: {
-      high_stress: {
-        color: "#ffc107",
+      high_stress: makeVisualStyle("#ff5451", "#ffc107", {
         weight: 2,
         opacity: 0.95,
         dashArray: "4, 3",
-        fillColor: "#ff5451",
         fillOpacity: 0.85,
-        interactive: false,
-      },
-      high_stress_outer: {
-        color: "#ffc107",
+      }),
+      high_stress_outer: makeOuterRingStyle("#ffc107", {
         weight: 1.5,
         opacity: 0.9,
         dashArray: "4, 3",
-        fillOpacity: 0,
-        interactive: false,
-      },
-      standard: {
-        color: "#dae2fd",
+      }),
+      standard: makeVisualStyle("#4d8eff", "#dae2fd", {
         weight: 1.5,
         opacity: 0.95,
         dashArray: null,
-        fillColor: "#4d8eff",
         fillOpacity: 0.85,
-        interactive: false,
-      },
-      unmatched: {
-        color: "#cbd5e1",
+      }),
+      unmatched: makeVisualStyle("#64748b", "#cbd5e1", {
         weight: 1.5,
         opacity: 0.85,
         dashArray: "2, 3",
-        fillColor: "#64748b",
         fillOpacity: 0.65,
-        interactive: false,
-      },
+      }),
     },
     light: {
-      high_stress: {
-        color: "#7a3e00",
+      high_stress: makeVisualStyle("#b71c1c", "#7a3e00", {
         weight: 2,
         opacity: 1,
         dashArray: "4, 3",
-        fillColor: "#b71c1c",
         fillOpacity: 0.9,
-        interactive: false,
-      },
-      high_stress_outer: {
-        color: "#7a3e00",
+      }),
+      high_stress_outer: makeOuterRingStyle("#7a3e00", {
         weight: 1.8,
         opacity: 1,
         dashArray: "4, 3",
-        fillOpacity: 0,
-        interactive: false,
-      },
-      standard: {
-        color: "#0b1326",
+      }),
+      standard: makeVisualStyle("#0d47a1", "#0b1326", {
         weight: 1.8,
         opacity: 1,
         dashArray: null,
-        fillColor: "#0d47a1",
         fillOpacity: 0.9,
-        interactive: false,
-      },
-      unmatched: {
-        color: "#334155",
+      }),
+      unmatched: makeVisualStyle("#64748b", "#334155", {
         weight: 1.5,
         opacity: 0.9,
         dashArray: "2, 3",
-        fillColor: "#64748b",
         fillOpacity: 0.7,
-        interactive: false,
+      }),
+    },
+  };
+
+  function makeSequentialBins(specs) {
+    return specs.map((spec) => ({
+      key: spec.key,
+      label: spec.label,
+      ringStyle: spec.dashed ? "dashed" : "solid",
+      dark: {
+        visual: makeVisualStyle(spec.darkFill, spec.darkStroke, {
+          weight: spec.dashed ? 2 : 1.5,
+          opacity: 0.95,
+          dashArray: spec.dashed ? "4, 3" : null,
+          fillOpacity: 0.88,
+        }),
+        outer: spec.dashed
+          ? makeOuterRingStyle(spec.darkRing || spec.darkStroke, {
+              weight: 1.5,
+              opacity: 0.9,
+              dashArray: "4, 3",
+            })
+          : INACTIVE_OUTER_RING_STYLE,
       },
+      light: {
+        visual: makeVisualStyle(spec.lightFill, spec.lightStroke, {
+          weight: spec.dashed ? 2 : 1.7,
+          opacity: 1,
+          dashArray: spec.dashed ? "4, 3" : null,
+          fillOpacity: 0.9,
+        }),
+        outer: spec.dashed
+          ? makeOuterRingStyle(spec.lightRing || spec.lightStroke, {
+              weight: 1.8,
+              opacity: 1,
+              dashArray: "4, 3",
+            })
+          : INACTIVE_OUTER_RING_STYLE,
+      },
+    }));
+  }
+
+  const COLOR_METRICS = {
+    risk_tier: {
+      label: "Risk Tier",
+      formatTooltip: (f) =>
+        `Risk Tier: ${f.risk_tier === "high_stress" ? "High Stress" : "Standard"}`,
+      getBinKey: (f) => (f.risk_tier === "high_stress" ? "high_stress" : "standard"),
+      bins: [
+        {
+          key: "high_stress",
+          label: "High Stress (Dashed Ring)",
+          ringStyle: "dashed",
+          dark: {
+            visual: MARKER_PALETTES.dark.high_stress,
+            outer: MARKER_PALETTES.dark.high_stress_outer,
+          },
+          light: {
+            visual: MARKER_PALETTES.light.high_stress,
+            outer: MARKER_PALETTES.light.high_stress_outer,
+          },
+        },
+        {
+          key: "standard",
+          label: "Standard Facility (Solid Ring)",
+          ringStyle: "solid",
+          dark: {
+            visual: MARKER_PALETTES.dark.standard,
+            outer: INACTIVE_OUTER_RING_STYLE,
+          },
+          light: {
+            visual: MARKER_PALETTES.light.standard,
+            outer: INACTIVE_OUTER_RING_STYLE,
+          },
+        },
+      ],
+    },
+    occupancy: {
+      label: "Occupancy (%)",
+      formatTooltip: (f) => `Occupancy: ${formatFixed1(f.occupancy)}%`,
+      getBinKey: (f) => {
+        const val = Number(f.occupancy);
+        if (val < 75) return "lt75";
+        if (val < 90) return "75_90";
+        if (val < 100) return "90_100";
+        if (val < 125) return "100_125";
+        return "gte125";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "lt75",
+          label: "<75%",
+          darkFill: "#3b82f6",
+          darkStroke: "#dbeafe",
+          lightFill: "#1d4ed8",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "75_90",
+          label: "75–90%",
+          darkFill: "#2dd4bf",
+          darkStroke: "#ccfbf1",
+          lightFill: "#0f766e",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "90_100",
+          label: "90–100%",
+          darkFill: "#facc15",
+          darkStroke: "#fef9c3",
+          lightFill: "#a16207",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "100_125",
+          label: "100–125%",
+          darkFill: "#fb923c",
+          darkStroke: "#ffedd5",
+          lightFill: "#c2410c",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "gte125",
+          label: "≥125%",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+      ]),
+    },
+    staff_ratio: {
+      label: "Staff per 100",
+      formatTooltip: (f) => `Staff per 100: ${formatFixed1(f.staff_ratio)}`,
+      getBinKey: (f) => {
+        const val = Number(f.staff_ratio);
+        if (val < 15) return "lt15";
+        if (val < 25) return "15_25";
+        if (val < 35) return "25_35";
+        if (val < 50) return "35_50";
+        return "gte50";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "lt15",
+          label: "<15",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+        {
+          key: "15_25",
+          label: "15–25",
+          darkFill: "#fb923c",
+          darkStroke: "#ffedd5",
+          lightFill: "#c2410c",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "25_35",
+          label: "25–35",
+          darkFill: "#facc15",
+          darkStroke: "#fef9c3",
+          lightFill: "#a16207",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "35_50",
+          label: "35–50",
+          darkFill: "#2dd4bf",
+          darkStroke: "#ccfbf1",
+          lightFill: "#0f766e",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "gte50",
+          label: "≥50",
+          darkFill: "#3b82f6",
+          darkStroke: "#dbeafe",
+          lightFill: "#1d4ed8",
+          lightStroke: "#0f172a",
+        },
+      ]),
+    },
+    prea_incidents: {
+      label: "PREA Incidents",
+      formatTooltip: (f) =>
+        `PREA Incidents: ${formatNumber(f.prea_incidents)} (${formatFixed2(f.prea_rate)}/100)`,
+      getBinKey: (f) => {
+        const val = Number(f.prea_incidents);
+        if (val < 12) return "lt12";
+        if (val < 24) return "12_23";
+        return "gte24";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "lt12",
+          label: "<12",
+          darkFill: "#38bdf8",
+          darkStroke: "#e0f2fe",
+          lightFill: "#0369a1",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "12_23",
+          label: "12–23",
+          darkFill: "#f59e0b",
+          darkStroke: "#fef3c7",
+          lightFill: "#b45309",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "gte24",
+          label: "≥24",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+      ]),
+    },
+    max_custody: {
+      label: "Max Custody (%)",
+      formatTooltip: (f) => `Max Custody: ${formatFixed1(f.max_custody)}%`,
+      getBinKey: (f) => {
+        const val = Number(f.max_custody);
+        if (val <= 0) return "eq0";
+        if (val < 10) return "0_10";
+        if (val < 25) return "10_25";
+        if (val < 50) return "25_50";
+        return "gte50";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "eq0",
+          label: "0%",
+          darkFill: "#3b82f6",
+          darkStroke: "#dbeafe",
+          lightFill: "#1d4ed8",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "0_10",
+          label: ">0–10%",
+          darkFill: "#2dd4bf",
+          darkStroke: "#ccfbf1",
+          lightFill: "#0f766e",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "10_25",
+          label: "10–25%",
+          darkFill: "#facc15",
+          darkStroke: "#fef9c3",
+          lightFill: "#a16207",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "25_50",
+          label: "25–50%",
+          darkFill: "#fb923c",
+          darkStroke: "#ffedd5",
+          lightFill: "#c2410c",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "gte50",
+          label: "≥50%",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+      ]),
+    },
+    active_programs: {
+      label: "Active Programs",
+      formatTooltip: (f) => `Active Programs: ${formatNumber(f.active_programs)}`,
+      getBinKey: (f) => {
+        const val = Number(f.active_programs);
+        if (val <= 0) return "0";
+        if (val === 1) return "1";
+        if (val === 2) return "2";
+        if (val === 3) return "3";
+        return "4";
+      },
+      bins: makeSequentialBins([
+        {
+          key: "0",
+          label: "0",
+          dashed: true,
+          darkFill: "#ef4444",
+          darkStroke: "#fef08a",
+          darkRing: "#fef08a",
+          lightFill: "#991b1b",
+          lightStroke: "#7a3e00",
+          lightRing: "#7a3e00",
+        },
+        {
+          key: "1",
+          label: "1",
+          darkFill: "#fb923c",
+          darkStroke: "#ffedd5",
+          lightFill: "#c2410c",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "2",
+          label: "2",
+          darkFill: "#facc15",
+          darkStroke: "#fef9c3",
+          lightFill: "#a16207",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "3",
+          label: "3",
+          darkFill: "#2dd4bf",
+          darkStroke: "#ccfbf1",
+          lightFill: "#0f766e",
+          lightStroke: "#0f172a",
+        },
+        {
+          key: "4",
+          label: "4",
+          darkFill: "#3b82f6",
+          darkStroke: "#dbeafe",
+          lightFill: "#1d4ed8",
+          lightStroke: "#0f172a",
+        },
+      ]),
+    },
+    psychiatric_unit: {
+      label: "Psychiatric Unit",
+      formatTooltip: (f) =>
+        `Psychiatric Unit: ${f.psychiatric_unit ? "Yes (Dedicated Unit)" : "No"}`,
+      getBinKey: (f) => (f.psychiatric_unit ? "yes" : "no"),
+      bins: makeSequentialBins([
+        {
+          key: "yes",
+          label: "Psych Unit (Dashed Ring)",
+          dashed: true,
+          darkFill: "#14b8a6",
+          darkStroke: "#99f6e4",
+          darkRing: "#5eead4",
+          lightFill: "#0f766e",
+          lightStroke: "#042f2e",
+          lightRing: "#0f766e",
+        },
+        {
+          key: "no",
+          label: "No Psych Unit (Solid Ring)",
+          darkFill: "#c084fc",
+          darkStroke: "#f3e8ff",
+          lightFill: "#6d28d9",
+          lightStroke: "#1e1b4b",
+        },
+      ]),
     },
   };
 
@@ -2147,24 +2536,184 @@
     return MARKER_PALETTES[state.basemapTheme] || MARKER_PALETTES.dark;
   }
 
-  function applyBasemapMarkerPalette(theme) {
-    state.basemapTheme = theme === "light" ? "light" : "dark";
-    const palette = getMarkerPalette();
+  function getFacilityMarkerStyles(facility, colorBy, theme) {
+    const activeTheme = theme === "light" ? "light" : "dark";
+    const palette = MARKER_PALETTES[activeTheme] || MARKER_PALETTES.dark;
+    if (isUnmatchedFacility(facility)) {
+      return {
+        binKey: "unmatched",
+        visualStyle: palette.unmatched,
+        outerStyle: INACTIVE_OUTER_RING_STYLE,
+      };
+    }
+    const metric = COLOR_METRICS[colorBy] || COLOR_METRICS[DEFAULT_COLOR_BY];
+    const binKey = metric.getBinKey(facility);
+    const bin = metric.bins.find((b) => b.key === binKey) || metric.bins[0];
+    const themeSpec = bin[activeTheme] || bin.dark;
+    return {
+      binKey: bin.key,
+      visualStyle: themeSpec.visual,
+      outerStyle: themeSpec.outer || INACTIVE_OUTER_RING_STYLE,
+    };
+  }
+
+  function applyMarkerStyles() {
+    const colorBy = state.colorBy;
+    const theme = state.basemapTheme;
     for (const entry of state.facilityIndex) {
-      const unmatched = isUnmatchedFacility(entry.facility);
-      const isHigh = !unmatched && entry.facility.risk_tier === "high_stress";
-      const baseStyle = unmatched
-        ? palette.unmatched
-        : isHigh
-        ? palette.high_stress
-        : palette.standard;
+      const { visualStyle, outerStyle } = getFacilityMarkerStyles(entry.facility, colorBy, theme);
       if (entry.visualMarker && typeof entry.visualMarker.setStyle === "function") {
-        entry.visualMarker.setStyle(baseStyle);
+        entry.visualMarker.setStyle(visualStyle);
       }
       if (entry.outerRing && typeof entry.outerRing.setStyle === "function") {
-        entry.outerRing.setStyle(palette.high_stress_outer);
+        entry.outerRing.setStyle(outerStyle);
       }
     }
+  }
+
+  function renderMapLegend(facilitiesOverride) {
+    const container = document.getElementById("legend-swatches");
+    const legendEl = document.getElementById("map-legend");
+    if (legendEl) {
+      legendEl.classList.toggle("is-light-basemap", state.basemapTheme === "light");
+    }
+    if (!container) return;
+
+    const activeTheme = state.basemapTheme === "light" ? "light" : "dark";
+    const metric = COLOR_METRICS[state.colorBy] || COLOR_METRICS[DEFAULT_COLOR_BY];
+    const source =
+      facilitiesOverride !== undefined
+        ? facilitiesOverride
+        : state.hasAppliedFilters
+        ? state.filtered
+        : state.facilities;
+
+    const counts = new Map();
+    for (const bin of metric.bins) {
+      counts.set(bin.key, 0);
+    }
+    let unmatchedCount = 0;
+    for (let i = 0; i < source.length; i++) {
+      const f = source[i];
+      if (isUnmatchedFacility(f)) {
+        unmatchedCount += 1;
+      } else {
+        const key = metric.getBinKey(f);
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+
+    const parts = [];
+    for (const bin of metric.bins) {
+      const themeSpec = bin[activeTheme] || bin.dark;
+      const visual = themeSpec.visual;
+      const outer = themeSpec.outer;
+      const dotClass =
+        bin.ringStyle === "dashed" ? "legend-dot legend-dot-dashed" : "legend-dot";
+      const ringColor = outer && outer.stroke ? outer.color : visual.color;
+      const styleAttr = `--swatch-fill:${visual.fillColor};--swatch-stroke:${visual.color};--swatch-ring:${ringColor};`;
+      const count = counts.get(bin.key) || 0;
+      parts.push(
+        `<div class="legend-item" data-bin-key="${escapeHtml(bin.key)}">` +
+          `<span class="${dotClass}" style="${escapeHtml(styleAttr)}" aria-hidden="true"></span>` +
+          `<span>${escapeHtml(bin.label)} <span class="legend-swatch-count tabular-nums">(${escapeHtml(formatNumber(count))})</span></span>` +
+          `</div>`
+      );
+    }
+
+    if (unmatchedCount > 0 || state.colorBy === DEFAULT_COLOR_BY) {
+      const unmatchedVisual = (MARKER_PALETTES[activeTheme] || MARKER_PALETTES.dark).unmatched;
+      const unmatchedStyleAttr = `--swatch-fill:${unmatchedVisual.fillColor};--swatch-stroke:${unmatchedVisual.color};`;
+      parts.push(
+        `<div class="legend-item" data-bin-key="unmatched">` +
+          `<span class="legend-dot legend-dot-dotted" style="${escapeHtml(unmatchedStyleAttr)}" aria-hidden="true"></span>` +
+          `<span>Metrics Unavailable <span class="legend-swatch-count tabular-nums">(${escapeHtml(formatNumber(unmatchedCount))})</span></span>` +
+          `</div>`
+      );
+    }
+
+    container.innerHTML = parts.join("");
+  }
+
+  function updateResetButtonVisibility() {
+    const {
+      query,
+      verification,
+      state: selectedState,
+      tier,
+      jurisdiction,
+      psych,
+      minOccupancy,
+      programs,
+      minPrea,
+    } = state.filters;
+
+    const hasActiveFilters =
+      Boolean(query.trim()) ||
+      verification !== "all" ||
+      selectedState !== "all" ||
+      tier !== "all" ||
+      jurisdiction !== "all" ||
+      psych !== "all" ||
+      minOccupancy > 0 ||
+      programs !== "all" ||
+      minPrea > 0 ||
+      state.colorBy !== DEFAULT_COLOR_BY;
+
+    const resetBtn = document.getElementById("reset-filters-btn");
+    if (resetBtn) {
+      resetBtn.classList.toggle("is-hidden", !hasActiveFilters);
+    }
+  }
+
+  function setColorBy(metricKey, options) {
+    const opts = options || {};
+    const syncUrl = opts.syncUrl !== undefined ? opts.syncUrl : true;
+    const announceChange = Boolean(opts.announceChange);
+    const normalized =
+      typeof metricKey === "string" && VALID_COLOR_BY.has(metricKey.trim().toLowerCase())
+        ? metricKey.trim().toLowerCase()
+        : DEFAULT_COLOR_BY;
+
+    state.colorBy = normalized;
+    const selectEl = document.getElementById("color-by-select");
+    if (selectEl && selectEl.value !== normalized) {
+      selectEl.value = normalized;
+    }
+
+    applyMarkerStyles();
+    renderMapLegend();
+    updateResetButtonVisibility();
+
+    if (
+      state.activeTooltipMarker &&
+      typeof state.activeTooltipMarker.getTooltip === "function"
+    ) {
+      const tip = state.activeTooltipMarker.getTooltip();
+      if (tip) {
+        const activeEntry = state.facilityIndex.find(
+          (item) => item.hitMarker === state.activeTooltipMarker
+        );
+        if (activeEntry) {
+          tip.setContent(buildTooltipHtml(activeEntry.facility));
+        }
+      }
+    }
+
+    if (syncUrl) {
+      syncUrlState();
+    }
+
+    if (announceChange) {
+      const metric = COLOR_METRICS[normalized] || COLOR_METRICS[DEFAULT_COLOR_BY];
+      announce(`Map markers colored by ${metric.label}.`);
+    }
+  }
+
+  function applyBasemapMarkerPalette(theme) {
+    state.basemapTheme = theme === "light" ? "light" : "dark";
+    applyMarkerStyles();
+    renderMapLegend();
   }
 
   const TOOLTIP_OPTIONS = {
@@ -2327,8 +2876,6 @@
 
     const labelCounts = new Map();
 
-    const palette = getMarkerPalette();
-
     state.facilityIndex = facilities.map((facility) => {
       const unmatched = isUnmatchedFacility(facility);
       const isHigh = !unmatched && facility.risk_tier === "high_stress";
@@ -2339,26 +2886,23 @@
         : state.standardLayer;
       const visualRadius = computeRadius(facility.population);
       const ariaLabel = buildUniqueMarkerLabel(facility, labelCounts);
-      const baseStyle = unmatched
-        ? palette.unmatched
-        : isHigh
-        ? palette.high_stress
-        : palette.standard;
+      const { visualStyle, outerStyle } = getFacilityMarkerStyles(
+        facility,
+        state.colorBy,
+        state.basemapTheme
+      );
 
-      // 1. Crisp non-interactive Canvas visual marker (dashed stroke for High Stress)
+      // 1. Crisp non-interactive Canvas visual marker
       const visualMarker = L.circleMarker([facility.latitude, facility.longitude], {
-        ...baseStyle,
+        ...visualStyle,
         radius: visualRadius,
       }).addTo(targetLayer);
 
-      // 2. Non-color double dashed outer ring for High Stress facilities (WCAG 1.4.1)
-      let outerRing = null;
-      if (isHigh) {
-        outerRing = L.circleMarker([facility.latitude, facility.longitude], {
-          ...palette.high_stress_outer,
-          radius: visualRadius + 3.5,
-        }).addTo(targetLayer);
-      }
+      // 2. Non-color double dashed outer ring for highlighted/categorical facilities (WCAG 1.4.1)
+      const outerRing = L.circleMarker([facility.latitude, facility.longitude], {
+        ...outerStyle,
+        radius: visualRadius + 3.5,
+      }).addTo(targetLayer);
 
       // 3. Transparent >= 24x24px Canvas interactive hit-target ring (WCAG 2.5.8)
       const hitMarker = L.circleMarker([facility.latitude, facility.longitude], {
@@ -2559,6 +3103,9 @@
     }
     if (state.filters.minPrea > 0) {
       params.set("minPrea", String(state.filters.minPrea));
+    }
+    if (state.colorBy !== DEFAULT_COLOR_BY) {
+      params.set("colorBy", state.colorBy);
     }
 
     if (state.map) {
@@ -3627,6 +4174,7 @@
     }
 
     state.filtered = filtered;
+    state.hasAppliedFilters = true;
     if (filtered.length === 0) {
       clearKeyboardMarkerFocus();
     } else if (state.keyboardFocusFacilityId !== null) {
@@ -3641,6 +4189,7 @@
     state.stateRollups = computeStateRollups(filtered, state.nationalBaseline);
 
     renderMarkers(filtered);
+    renderMapLegend(filtered);
     updateTableMetadata();
     renderStateTable();
     renderKpiBenchmark(state.filteredMetrics, state.nationalBaseline);
@@ -3670,21 +4219,7 @@
       );
     }
 
-    const hasActiveFilters =
-      Boolean(query) ||
-      verification !== "all" ||
-      selectedState !== "all" ||
-      tier !== "all" ||
-      jurisdiction !== "all" ||
-      psych !== "all" ||
-      minOccupancy > 0 ||
-      programs !== "all" ||
-      minPrea > 0;
-
-    const resetBtn = document.getElementById("reset-filters-btn");
-    if (resetBtn) {
-      resetBtn.classList.toggle("is-hidden", !hasActiveFilters);
-    }
+    updateResetButtonVisibility();
 
     if (syncUrl) {
       syncUrlState();
@@ -5294,12 +5829,26 @@
       });
     }
 
-    // Guard Leaflet map clicks and scroll wheel under the floating filter bar
+    // Guard Leaflet map clicks and scroll wheel under the floating filter bar and map legend
     const filterBarEl = document.getElementById("facility-filter-bar");
     const filterGroupEl = document.getElementById("filter-controls-group");
-    if (filterBarEl && typeof L !== "undefined" && L.DomEvent) {
-      L.DomEvent.disableClickPropagation(filterBarEl);
-      L.DomEvent.disableScrollPropagation(filterBarEl);
+    const mapLegendEl = document.getElementById("map-legend");
+    if (typeof L !== "undefined" && L.DomEvent) {
+      if (filterBarEl) {
+        L.DomEvent.disableClickPropagation(filterBarEl);
+        L.DomEvent.disableScrollPropagation(filterBarEl);
+      }
+      if (mapLegendEl) {
+        L.DomEvent.disableClickPropagation(mapLegendEl);
+        L.DomEvent.disableScrollPropagation(mapLegendEl);
+      }
+    }
+
+    const colorBySelect = document.getElementById("color-by-select");
+    if (colorBySelect) {
+      colorBySelect.addEventListener("change", (e) => {
+        setColorBy(e.target.value, { syncUrl: true, announceChange: true });
+      });
     }
 
     // Unified collapse/expand toggle for the floating filter bar (desktop and mobile)
@@ -5395,6 +5944,9 @@
       if (occupancySelect) occupancySelect.value = "0";
       if (programsSelect) programsSelect.value = "all";
       if (preaSelect) preaSelect.value = "0";
+      state.colorBy = DEFAULT_COLOR_BY;
+      if (colorBySelect) colorBySelect.value = DEFAULT_COLOR_BY;
+      applyMarkerStyles();
       closeAutocomplete();
       flushSearchFilter();
     }
@@ -6037,6 +6589,21 @@
       state.filters.minPrea = parsedMinPrea;
     }
 
+    const rawColorBy = params.get("colorBy");
+    if (rawColorBy !== null) {
+      const normalizedColorBy = rawColorBy.trim().toLowerCase();
+      state.colorBy = VALID_COLOR_BY.has(normalizedColorBy)
+        ? normalizedColorBy
+        : DEFAULT_COLOR_BY;
+    } else {
+      state.colorBy = DEFAULT_COLOR_BY;
+    }
+    const colorBySelect = document.getElementById("color-by-select");
+    if (colorBySelect) {
+      colorBySelect.value = state.colorBy;
+    }
+    applyMarkerStyles();
+
     const verificationParam = params.get("verification");
     const normalizedVerification =
       verificationParam === "flagged" ? "unmatched" : verificationParam;
@@ -6211,6 +6778,10 @@
         buildFactSheetModel,
         buildStandaloneFactSheetHtml,
         buildFactSheetCitation,
+        setColorBy,
+        applyBasemapMarkerPalette,
+        buildTooltipHtml,
+        getFacilityIndex: () => state.facilityIndex,
       };
     } catch (err) {
       console.error("Failed to initialize US Incarceration Map:", err);
