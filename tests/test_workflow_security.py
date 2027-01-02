@@ -165,6 +165,20 @@ jobs:
             wf_text.index(pr_pin),
         )
 
+    def test_data_refresh_workflow_has_pr_failure_annotation_and_artifact_fallback(self) -> None:
+        wf_text = (WORKFLOWS_DIR / "data-refresh.yml").read_text(encoding="utf-8")
+        pr_pin = "peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77"
+        upload_pin = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+
+        self.assertIn("id: create-pr", wf_text)
+        self.assertIn("::error", wf_text)
+        self.assertIn("Allow GitHub Actions to create and approve pull requests", wf_text)
+        self.assertIn("steps.create-pr.outcome == 'failure'", wf_text)
+        self.assertIn(upload_pin, wf_text)
+        self.assertIn("retention-days: 7", wf_text)
+        self.assertIn("data/data_manifest.json", wf_text)
+        self.assertLess(wf_text.index(pr_pin), wf_text.index(upload_pin))
+
     def test_deploy_pages_workflow_enforces_workflow_mode_guard_and_python_311(self) -> None:
         wf_text = (WORKFLOWS_DIR / "deploy-pages.yml").read_text(encoding="utf-8")
 
