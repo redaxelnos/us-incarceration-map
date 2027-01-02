@@ -23,7 +23,7 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 
 > **Status:** `live` (see [`portfolio-metadata.json`](portfolio-metadata.json)). Explore the live application on [GitHub Pages](https://redaxelnos.github.io/us-incarceration-map/), deployed automatically via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml).
 >
-> Repository metadata (`description`, `topics`, and `homepage_url`) is synced automatically to GitHub on pushes to `main` touching [`portfolio-metadata.json`](portfolio-metadata.json), [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml), or [`scripts/sync_github_metadata.py`](scripts/sync_github_metadata.py) using a short-lived GitHub App token (`vars.METADATA_SYNC_APP_ID` / `secrets.METADATA_SYNC_APP_PRIVATE_KEY` or `vars.DATA_REFRESH_APP_ID` / `secrets.DATA_REFRESH_APP_PRIVATE_KEY` with `Administration: write`, optional fallback `secrets.METADATA_SYNC_TOKEN`, or `--dry-run` with a warning annotation on `push` if credentials are not configured), and can also be triggered manually via `workflow_dispatch` or verified locally with `python scripts/sync_github_metadata.py --dry-run` (or `--check-homepage`).
+> Repository metadata (`description`, `topics`, and `homepage_url`) is synced automatically to GitHub on pushes to `main` touching [`portfolio-metadata.json`](portfolio-metadata.json) or [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml) using a short-lived GitHub App token (`vars.METADATA_SYNC_APP_ID` / `secrets.METADATA_SYNC_APP_PRIVATE_KEY` or `vars.DATA_REFRESH_APP_ID` / `secrets.DATA_REFRESH_APP_PRIVATE_KEY` with `Administration: write`, optional fallback `secrets.METADATA_SYNC_TOKEN`, or `--dry-run` with a warning annotation on `push` if credentials are not configured), and can also be triggered manually via `workflow_dispatch` or verified locally with `sync-github-metadata --dry-run` (or `--check-homepage`).
 
 ## Repository Contents
 
@@ -40,8 +40,6 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 | [`scripts/fetch_prea_updates.py`](scripts/fetch_prea_updates.py) | Zero-dependency official PREA/SSV catalog auditor and strict zero-imputation table normalizer for `rebuild_facilities.py`. |
 | [`scripts/verify_virtualization.py`](scripts/verify_virtualization.py) | Playwright end-to-end regression script verifying virtualized list DOM budgets and checkbox sync. |
 | [`portfolio-metadata.json`](portfolio-metadata.json) | Standardized GitHub repository metadata manifest (`description`, `topics`, `homepage_url`, `entrypoint`, `live_demo_status`). |
-| [`scripts/validate_readme_and_metadata.py`](scripts/validate_readme_and_metadata.py) | Zero-dependency CI validator checking README structure and `portfolio-metadata.json`. |
-| [`scripts/sync_github_metadata.py`](scripts/sync_github_metadata.py) | Script syncing `portfolio-metadata.json` to GitHub repository settings (automated via `sync-metadata.yml` or invoked manually). |
 | [`pyproject.toml`](pyproject.toml) | Project metadata, Ruff lint/format configuration, and pinned development dependencies (`ruff`, `playwright`). |
 | [`requirements-dev.txt`](requirements-dev.txt) | Exact-pinned Python 3.11 development and testing dependencies compiled from `pyproject.toml`. |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow installing pinned dev dependencies and running Ruff, data/map validators, `node --check app.js`, and workflow SHA-pinning tests. |
@@ -82,7 +80,9 @@ Then open `http://127.0.0.1:8000/index.html` in your browser.
    python3 scripts/validate_data.py
    python3 verify_map.py
    node --check app.js
-   python3 scripts/validate_readme_and_metadata.py
+   pip install --no-deps "portfolio-docs-tooling @ git+https://github.com/redaxelnos/econ_dev.git@5ffd4ba7db71780454aa37b6edfe82a3ff31f03e#subdirectory=packages/portfolio-docs-tooling"
+   validate-readme-and-metadata
+   sync-github-metadata --dry-run
    python3 -m unittest discover -s tests -p "test_workflow_security.py" -v
    ```
 
