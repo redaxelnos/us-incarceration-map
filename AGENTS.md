@@ -54,6 +54,7 @@ Validate `data/facilities.json` and `data/data_manifest.json` integrity, and ver
 python3 scripts/validate_data.py
 python3 verify_map.py
 node --check app.js
+python3 -m unittest discover -s tests -p "test_workflow_security.py" -v
 ```
 
 ### 4. Playwright Browser and Unit Tests
@@ -75,6 +76,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
   - `python3 scripts/validate_data.py` — validates `data/facilities.json` and `data/data_manifest.json` JSON syntax, required fields, US coordinate bounds, numeric ranges, and aggregate tier/jurisdiction counts.
   - `python3 verify_map.py` — verifies `index.html` raw and gzip byte budgets, `preferCanvas: true` in `app.js`, facility dataset counts, absence of eager jQuery calls, and lazy `bindPopup`/`bindTooltip` callbacks with `escapeHtml`.
   - `node --check app.js` — verifies JavaScript syntax in `app.js` using Node.js without executing browser code.
+  - `python3 -m unittest discover -s tests -p "test_workflow_security.py" -v` — verifies commit-SHA pinning and bounded job-level `timeout-minutes` across all `.github/workflows/` files.
   - `python3 -m unittest discover -s tests -p "test_*.py" -v` — executes the Playwright Chromium browser tests (`tests/test_url_state.py` for shareable URL filter/viewport persistence and `tests/test_a11y_primitives.py` for virtualization/focus/accessibility invariants) along with the Python unit and workflow security tests (`tests/test_workflow_security.py`, `tests/test_docs_and_metadata.py`, and `tests/test_rebuild_facilities.py`).
 - **Exit codes**: Every command must exit with status `0` before pushing changes.
 
