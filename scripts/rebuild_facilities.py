@@ -598,6 +598,36 @@ def remediate_legacy_roster(roster: list[dict[str, Any]]) -> list[dict[str, Any]
     return _enforce_no_cross_state_collisions(rebuilt)
 
 
+def format_prea_scaling_note(
+    prea_counts: collections.Counter[int],
+    unmatched_count: int,
+) -> str:
+    """Format deterministic methodology_notes.prea_scaling text from verified PREA counts."""
+    verified_total = sum(prea_counts.values())
+    sorted_items = sorted(prea_counts.items())
+    if verified_total == 0:
+        return (
+            "0 verified facilities have numeric PREA incident counts; "
+            f"{unmatched_count} unmatched facilities have null PREA fields."
+        )
+
+    breakdown = ", ".join(f"{val}: {count}" for val, count in sorted_items)
+    all_multiples_of_12 = all(val > 0 and val % 12 == 0 for val, _ in sorted_items)
+    if all_multiples_of_12:
+        scaling_desc = "occur in exact multiples of 12"
+        suffix = ", consistent with annualized or 12-month scaled reporting."
+    else:
+        scaling_desc = "are distributed as"
+        suffix = "."
+
+    return (
+        f"All {verified_total} verified PREA incident counts {scaling_desc} "
+        f"({breakdown}){suffix} "
+        f"The remaining {unmatched_count} unmatched facilities have null PREA fields. "
+        "Verified values are preserved verbatim without alteration."
+    )
+
+
 def build_manifest(
     existing_manifest: dict[str, Any],
     facilities: list[dict[str, Any]],
@@ -610,6 +640,7 @@ def build_manifest(
     tier_counts = {"high_stress": 0, "standard": 0, "unmatched": 0}
     jurisdiction_counts = {"STATE": 0, "FEDERAL": 0, "COUNTY": 0}
     metric_groups: dict[tuple[Any, ...], list[dict[str, Any]]] = collections.defaultdict(list)
+    verified_prea_counts: collections.Counter[int] = collections.Counter()
     unmatched_count = 0
 
     for rec in facilities:
@@ -622,6 +653,13 @@ def build_manifest(
             tier_counts[rec["risk_tier"]] += 1
             metric_tuple = tuple(rec[field] for field in METRIC_FIELDS)
             metric_groups[metric_tuple].append(rec)
+            prea_val = rec.get("prea_incidents")
+            if (
+                rec.get("metrics_status") == "verified"
+                and isinstance(prea_val, int)
+                and not isinstance(prea_val, bool)
+            ):
+                verified_prea_counts[prea_val] += 1
 
     verified_count = 0
     flagged_count = 0
@@ -674,6 +712,7 @@ def build_manifest(
         "with complete covariates and are displayed as static published results rather than "
         "live client-side calculations."
     )
+    notes["prea_scaling"] = format_prea_scaling_note(verified_prea_counts, unmatched_count)
     notes["duplicate_metrics"] = (
         "Cross-state and cross-jurisdiction duplicate 8-metric profiles from the legacy "
         "name-only Folium join (49 collision groups covering 139 facilities, including 42 "

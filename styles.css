@@ -2538,6 +2538,14 @@ body {
   vertical-align: middle;
 }
 
+.state-coverage-note {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
 .state-drill-btn {
   display: inline-flex;
   align-items: center;

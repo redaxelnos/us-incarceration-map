@@ -210,6 +210,7 @@ def validate(
 
     tier_counts: collections.Counter[str] = collections.Counter()
     jurisdiction_counts: collections.Counter[str] = collections.Counter()
+    verified_prea_counts: collections.Counter[int] = collections.Counter()
     metric_groups: dict[tuple[object, ...], list[tuple[int, dict[str, object]]]] = (
         collections.defaultdict(list)
     )
@@ -340,6 +341,12 @@ def validate(
             errors.append(f"Record {idx} ({record.get('name')}): max_custody must be in [0, 100].")
         if isinstance(record.get("prea_incidents"), int) and record["prea_incidents"] < 0:
             errors.append(f"Record {idx} ({record.get('name')}): prea_incidents must be >= 0.")
+        elif (
+            metrics_status == "verified"
+            and isinstance(record.get("prea_incidents"), int)
+            and not isinstance(record.get("prea_incidents"), bool)
+        ):
+            verified_prea_counts[record["prea_incidents"]] += 1
 
         risk_tier = record.get("risk_tier")
         if risk_tier not in VALID_RISK_TIERS:
@@ -474,7 +481,46 @@ def validate(
                 "Manifest 'metric_collision_summary.cross_state_flagged_facilities' must be 0."
             )
 
+    expected_prea_scaling = _format_prea_scaling_note(verified_prea_counts, unmatched_facilities)
+    actual_prea_scaling = notes.get("prea_scaling") if isinstance(notes, dict) else None
+    if not isinstance(actual_prea_scaling, str) or not actual_prea_scaling.strip():
+        errors.append("Manifest 'methodology_notes.prea_scaling' must be a non-empty string.")
+    elif actual_prea_scaling != expected_prea_scaling:
+        errors.append(
+            "Manifest 'methodology_notes.prea_scaling' mismatch: "
+            f"expected {expected_prea_scaling!r}, got {actual_prea_scaling!r}."
+        )
+
     return errors
+
+
+def _format_prea_scaling_note(
+    prea_counts: collections.Counter[int],
+    unmatched_count: int,
+) -> str:
+    verified_total = sum(prea_counts.values())
+    sorted_items = sorted(prea_counts.items())
+    if verified_total == 0:
+        return (
+            "0 verified facilities have numeric PREA incident counts; "
+            f"{unmatched_count} unmatched facilities have null PREA fields."
+        )
+
+    breakdown = ", ".join(f"{val}: {count}" for val, count in sorted_items)
+    all_multiples_of_12 = all(val > 0 and val % 12 == 0 for val, _ in sorted_items)
+    if all_multiples_of_12:
+        scaling_desc = "occur in exact multiples of 12"
+        suffix = ", consistent with annualized or 12-month scaled reporting."
+    else:
+        scaling_desc = "are distributed as"
+        suffix = "."
+
+    return (
+        f"All {verified_total} verified PREA incident counts {scaling_desc} "
+        f"({breakdown}){suffix} "
+        f"The remaining {unmatched_count} unmatched facilities have null PREA fields. "
+        "Verified values are preserved verbatim without alteration."
+    )
 
 
 def main() -> int:
