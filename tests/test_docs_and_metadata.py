@@ -281,6 +281,26 @@ class DocsAndMetadataTest(unittest.TestCase):
         self.assertIn('"scripts/sync_github_metadata.py"', wf_text)
         self.assertIn("workflow_dispatch:", wf_text)
 
+    def test_sync_metadata_workflow_supports_dedicated_app_and_push_dry_run_fallback(self) -> None:
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "sync-metadata.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("vars.METADATA_SYNC_APP_ID", wf_text)
+        self.assertIn("secrets.METADATA_SYNC_APP_PRIVATE_KEY", wf_text)
+        self.assertIn('if [ "${CREDENTIAL_SOURCE}" = "dry_run" ]', wf_text)
+        self.assertIn("::warning title=Metadata sync running in dry-run mode::", wf_text)
+        self.assertIn(
+            'python scripts/sync_github_metadata.py --dry-run --repo "${TARGET_REPO}"', wf_text
+        )
+        self.assertIn("::error title=Metadata sync credentials missing::", wf_text)
+
+        agents_text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        for doc_text in (agents_text, readme_text):
+            self.assertIn("sync-metadata.yml", doc_text)
+            self.assertIn("python scripts/sync_github_metadata.py --dry-run", doc_text)
+            self.assertIn("Administration: write", doc_text)
+
 
 if __name__ == "__main__":
     unittest.main()
