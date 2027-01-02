@@ -23,7 +23,7 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 
 > **Status:** `live` (see [`portfolio-metadata.json`](portfolio-metadata.json)). Explore the live application on [GitHub Pages](https://redaxelnos.github.io/us-incarceration-map/), deployed automatically via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml).
 >
-> Repository metadata (`description`, `topics`, and `homepage_url`) is synced automatically to GitHub on pushes to `main` touching [`portfolio-metadata.json`](portfolio-metadata.json) via [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml) (using `METADATA_SYNC_TOKEN`), and can also be triggered manually via `workflow_dispatch` or `python3 scripts/sync_github_metadata.py`.
+> Repository metadata (`description`, `topics`, and `homepage_url`) is synced automatically to GitHub on pushes to `main` touching [`portfolio-metadata.json`](portfolio-metadata.json), [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml), or [`scripts/sync_github_metadata.py`](scripts/sync_github_metadata.py) using a short-lived GitHub App token (`vars.DATA_REFRESH_APP_ID` / `secrets.DATA_REFRESH_APP_PRIVATE_KEY` with `Administration: write`, or optional fallback `secrets.METADATA_SYNC_TOKEN`), and can also be triggered manually via `workflow_dispatch` or `python3 scripts/sync_github_metadata.py --check-homepage`.
 
 ## Repository Contents
 
@@ -45,7 +45,7 @@ An interactive **Leaflet (Canvas) + Vanilla JavaScript** spatial and statistical
 | [`requirements-dev.txt`](requirements-dev.txt) | Exact-pinned Python 3.11 development and testing dependencies compiled from `pyproject.toml`. |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow installing pinned dev dependencies and running Ruff, data/map validators, `node --check app.js`, and workflow SHA-pinning tests. |
 | [`.github/workflows/docs-check.yml`](.github/workflows/docs-check.yml) | Read-only GitHub Actions workflow validating `README.md` and `portfolio-metadata.json`. |
-| [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml) | Automated GitHub Actions workflow syncing `portfolio-metadata.json` on pushes to `main` (and manual `workflow_dispatch`) using `METADATA_SYNC_TOKEN`. |
+| [`.github/workflows/sync-metadata.yml`](.github/workflows/sync-metadata.yml) | Automated GitHub Actions workflow syncing `portfolio-metadata.json` on pushes to `main` touching metadata or sync files (and manual `workflow_dispatch`) using a short-lived GitHub App token (`Administration: write`) with optional `METADATA_SYNC_TOKEN` fallback. |
 | [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) | Validated, checksummed, and provenance-attested GitHub Pages deployment workflow. |
 | [`.github/workflows/data-refresh.yml`](.github/workflows/data-refresh.yml) | Weekly scheduled provenance audit checking upstream BJS/PREA links and dataset checksums. |
 | [`tests/`](tests/) | Automated accessibility, URL state (Playwright), workflow security, and metadata tests. |
