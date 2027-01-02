@@ -628,6 +628,206 @@ def format_prea_scaling_note(
     )
 
 
+REGRESSION_SPECS: tuple[tuple[str, str], ...] = (
+    ("psychiatric_unit", "Mental Health Unit"),
+    ("active_programs", "Program Richness"),
+    ("max_custody", "Max Custody Ratio"),
+    ("occupancy", "Overcrowding"),
+    ("staff_ratio", "Staff Ratio (per 100)"),
+)
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    max_it, eps, fpmin = 200, 3e-12, 1e-30
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_it + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def _two_tailed_t_p(t_val: float, df: int) -> float:
+    if not math.isfinite(t_val) or df <= 0:
+        return float("nan")
+    x = df / (df + t_val * t_val)
+    a, b = df / 2.0, 0.5
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(
+        math.lgamma(a + b)
+        - math.lgamma(a)
+        - math.lgamma(b)
+        + a * math.log(x)
+        + b * math.log(1.0 - x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def _invert_matrix(matrix: list[list[float]]) -> list[list[float]] | None:
+    n = len(matrix)
+    aug = [row[:] + [1.0 if i == j else 0.0 for j in range(n)] for i, row in enumerate(matrix)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(aug[r][col]))
+        if abs(aug[pivot][col]) < 1e-12:
+            return None
+        aug[col], aug[pivot] = aug[pivot], aug[col]
+        div = aug[col][col]
+        aug[col] = [v / div for v in aug[col]]
+        for r in range(n):
+            if r == col:
+                continue
+            factor = aug[r][col]
+            if factor != 0.0:
+                aug[r] = [aug[r][j] - factor * aug[col][j] for j in range(2 * n)]
+    return [row[n:] for row in aug]
+
+
+def compute_ols_hc3(
+    facilities: list[dict[str, Any]],
+    *,
+    outcome: str = "linear",
+) -> dict[str, Any]:
+    """Fit OLS with HC3 robust standard errors and Student-t p-values (stdlib only)."""
+    rows = [
+        r
+        for r in facilities
+        if r.get("metrics_status") == "verified"
+        and isinstance(r.get("population"), int)
+        and not isinstance(r.get("population"), bool)
+        and r["population"] > 0
+        and r.get("prea_incidents") is not None
+        and all(r.get(key) is not None for key, _ in REGRESSION_SPECS)
+    ]
+    n = len(rows)
+    k = len(REGRESSION_SPECS) + 1
+    if n <= k + 1:
+        return {
+            "sample_size": n,
+            "df": max(0, n - k),
+            "outcome": outcome,
+            "se_type": "HC3",
+            "r_squared": None,
+            "adj_r_squared": None,
+            "intercept": None,
+            "coefficients": [],
+        }
+
+    x_mat = [
+        [1.0]
+        + [
+            1.0 if r[key] is True else (0.0 if r[key] is False else float(r[key]))
+            for key, _ in REGRESSION_SPECS
+        ]
+        for r in rows
+    ]
+    y_vec = [
+        math.log1p((float(r["prea_incidents"]) / float(r["population"])) * 100.0)
+        if outcome == "log"
+        else (float(r["prea_incidents"]) / float(r["population"])) * 100.0
+        for r in rows
+    ]
+    xtx = [[sum(x_mat[i][a] * x_mat[i][b] for i in range(n)) for b in range(k)] for a in range(k)]
+    xty = [sum(x_mat[i][a] * y_vec[i] for i in range(n)) for a in range(k)]
+    xtx_inv = _invert_matrix(xtx)
+    if xtx_inv is None:
+        return {
+            "sample_size": n,
+            "df": max(0, n - k),
+            "outcome": outcome,
+            "se_type": "HC3",
+            "r_squared": None,
+            "adj_r_squared": None,
+            "intercept": None,
+            "coefficients": [],
+        }
+
+    beta = [sum(xtx_inv[a][b] * xty[b] for b in range(k)) for a in range(k)]
+    yhat = [sum(x_mat[i][a] * beta[a] for a in range(k)) for i in range(n)]
+    resid = [y_vec[i] - yhat[i] for i in range(n)]
+    y_mean = sum(y_vec) / n
+    sse = sum(e * e for e in resid)
+    sst = sum((yi - y_mean) ** 2 for yi in y_vec)
+    r2 = 1.0 - sse / sst if sst > 0 else 0.0
+    adj_r2 = 1.0 - (1.0 - r2) * (n - 1) / (n - k)
+
+    meat = [[0.0] * k for _ in range(k)]
+    for i in range(n):
+        h_ii = sum(
+            x_mat[i][a] * sum(xtx_inv[a][b] * x_mat[i][b] for b in range(k)) for a in range(k)
+        )
+        denom = max(1e-6, 1.0 - h_ii)
+        w = (resid[i] * resid[i]) / (denom * denom)
+        for a in range(k):
+            for b in range(k):
+                meat[a][b] += w * x_mat[i][a] * x_mat[i][b]
+
+    tmp = [[sum(xtx_inv[a][m] * meat[m][b] for m in range(k)) for b in range(k)] for a in range(k)]
+    cov_hc3 = [
+        [sum(tmp[a][m] * xtx_inv[m][b] for m in range(k)) for b in range(k)] for a in range(k)
+    ]
+
+    df = n - k
+    coefficients: list[dict[str, Any]] = []
+    for idx, (key, label) in enumerate(REGRESSION_SPECS, start=1):
+        coef = beta[idx]
+        se = math.sqrt(max(0.0, cov_hc3[idx][idx]))
+        t_stat = coef / se if se > 0 else float("nan")
+        p_val = _two_tailed_t_p(t_stat, df)
+        coefficients.append(
+            {
+                "key": key,
+                "factor": label,
+                "coefficient": round(coef, 4),
+                "se_hc3": round(se, 4),
+                "t_stat": round(t_stat, 3),
+                "p_value_num": round(p_val, 6),
+                "p_value": "< 0.001" if p_val < 0.001 else f"= {p_val:.3f}",
+                "direction": "neutral" if p_val >= 0.05 else ("risk" if coef > 0 else "protective"),
+            }
+        )
+
+    return {
+        "sample_size": n,
+        "df": df,
+        "outcome": outcome,
+        "se_type": "HC3",
+        "r_squared": round(r2, 4),
+        "adj_r_squared": round(adj_r2, 4),
+        "intercept": round(beta[0], 4),
+        "coefficients": coefficients,
+    }
+
+
 def build_manifest(
     existing_manifest: dict[str, Any],
     facilities: list[dict[str, Any]],
@@ -702,15 +902,32 @@ def build_manifest(
         "cross_state_flagged_facilities": cross_state_flagged,
     }
 
+    linear_model = compute_ols_hc3(facilities, outcome="linear")
+    log_model = compute_ols_hc3(facilities, outcome="log")
+
+    manifest["regression_sample_size"] = linear_model["sample_size"]
+    if linear_model["coefficients"]:
+        manifest["published_model_coefficients"] = linear_model["coefficients"]
+    manifest["regression_baseline"] = {
+        "linear_hc3": linear_model,
+        "log_hc3": log_model,
+    }
+
+    r2_summary = (
+        f"linear R^2 = {linear_model['r_squared']:.4f}, "
+        f"log-rate R^2 = {log_model['r_squared']:.4f}"
+        if linear_model["r_squared"] is not None and log_model["r_squared"] is not None
+        else "insufficient verified rows for full 5-covariate fit"
+    )
+
     notes = dict(existing_manifest.get("methodology_notes") or {})
     notes["regression_vs_mapped_counts"] = (
         f"The map renders all {len(facilities)} geocoded facilities "
         f"({tier_counts['high_stress']} High Stress, {tier_counts['standard']} Standard, "
         f"{tier_counts['unmatched']} Metrics Unavailable). "
-        "The published multivariate regression coefficients were estimated offline on an "
-        f"inner-joined subset of n = {manifest.get('regression_sample_size', 437)} facilities "
-        "with complete covariates and are displayed as static published results rather than "
-        "live client-side calculations."
+        "Multivariate OLS with HC3 heteroskedasticity-robust standard errors is computed live "
+        "in-browser on the verified subset of active filters (national baseline "
+        f"n = {linear_model['sample_size']}; {r2_summary})."
     )
     notes["prea_scaling"] = format_prea_scaling_note(verified_prea_counts, unmatched_count)
     notes["duplicate_metrics"] = (
@@ -777,38 +994,60 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional ISO YYYY-MM-DD date for manifest last_verified.",
     )
+    parser.add_argument(
+        "--manifest-only",
+        action="store_true",
+        help=(
+            "Read existing facilities.json read-only and refresh data_manifest.json "
+            "(counts, SHA-256, and HC3 regression baseline)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
-    if (args.csfcf is None) != (args.prea is None):
-        print(
-            "ERROR: Provide both --csfcf and --prea together, or omit both for legacy remediation.",
-            file=sys.stderr,
-        )
-        return 2
-
-    roster = load_table(args.roster)
-    used_upstream = args.csfcf is not None and args.prea is not None
-
-    if used_upstream:
-        csfcf_rows = load_table(args.csfcf)
-        prea_rows = load_table(args.prea)
-        rebuilt = rebuild_from_upstream(
-            roster,
-            csfcf_rows,
-            prea_rows,
-            max_distance_km=args.max_distance_km,
-        )
+    if args.manifest_only:
+        if args.csfcf is not None or args.prea is not None:
+            print(
+                "ERROR: --manifest-only cannot be combined with --csfcf/--prea.",
+                file=sys.stderr,
+            )
+            return 2
+        if not args.output.is_file():
+            print(f"ERROR: Missing facilities dataset: {args.output}", file=sys.stderr)
+            return 1
+        facilities_bytes = args.output.read_bytes()
+        rebuilt = json.loads(facilities_bytes.decode("utf-8"))
+        used_upstream = any(r.get("upstream_csfcf_id") for r in rebuilt)
     else:
-        rebuilt = remediate_legacy_roster(roster)
+        if (args.csfcf is None) != (args.prea is None):
+            print(
+                "ERROR: Provide both --csfcf and --prea together, or omit both for legacy remediation.",
+                file=sys.stderr,
+            )
+            return 2
 
-    serialized_facilities = json.dumps(rebuilt, indent=2) + "\n"
-    facilities_bytes = serialized_facilities.encode("utf-8")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(facilities_bytes)
+        roster = load_table(args.roster)
+        used_upstream = args.csfcf is not None and args.prea is not None
+
+        if used_upstream:
+            csfcf_rows = load_table(args.csfcf)
+            prea_rows = load_table(args.prea)
+            rebuilt = rebuild_from_upstream(
+                roster,
+                csfcf_rows,
+                prea_rows,
+                max_distance_km=args.max_distance_km,
+            )
+        else:
+            rebuilt = remediate_legacy_roster(roster)
+
+        serialized_facilities = json.dumps(rebuilt, indent=2) + "\n"
+        facilities_bytes = serialized_facilities.encode("utf-8")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_bytes(facilities_bytes)
 
     existing_manifest: dict[str, Any] = {}
     if args.manifest.is_file():
@@ -817,7 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
     verified_date = (
         args.last_verified
         or existing_manifest.get("last_verified")
-        or datetime.datetime.now(datetime.UTC).date().isoformat()
+        or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     )
     updated_manifest = build_manifest(
         existing_manifest,

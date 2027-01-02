@@ -491,6 +491,30 @@ def validate(
             f"expected {expected_prea_scaling!r}, got {actual_prea_scaling!r}."
         )
 
+    if manifest.get("regression_sample_size") != verified_facilities:
+        errors.append(
+            "Manifest 'regression_sample_size' mismatch: expected "
+            f"{verified_facilities} verified facilities, got "
+            f"{manifest.get('regression_sample_size')!r}."
+        )
+
+    reg_baseline = manifest.get("regression_baseline")
+    if reg_baseline is not None:
+        if not isinstance(reg_baseline, dict):
+            errors.append("Manifest 'regression_baseline' must be a JSON object when present.")
+        else:
+            for model_key in ("linear_hc3", "log_hc3"):
+                model_obj = reg_baseline.get(model_key)
+                if not isinstance(model_obj, dict):
+                    errors.append(
+                        f"Manifest 'regression_baseline.{model_key}' must be a JSON object."
+                    )
+                elif model_obj.get("sample_size") != verified_facilities:
+                    errors.append(
+                        f"Manifest 'regression_baseline.{model_key}.sample_size' mismatch: "
+                        f"expected {verified_facilities}, got {model_obj.get('sample_size')!r}."
+                    )
+
     return errors
 
 
