@@ -4,6 +4,27 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+    inputs:
+      rebuild_upstream:
+        description: "Rebuild facilities.json from upstream CSFCF & PREA tables"
+        required: false
+        type: boolean
+        default: false
+      csfcf_path:
+        description: "Repo-relative path to upstream BJS CSFCF table (CSV/TSV/JSON)"
+        required: false
+        type: string
+        default: ""
+      prea_path:
+        description: "Repo-relative path to upstream PREA/SSV table (CSV/TSV/JSON)"
+        required: false
+        type: string
+        default: ""
+      prea_source_url:
+        description: "Optional official HTTPS URL to fetch & normalize PREA updates via fetch_prea_updates.py"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -28,6 +49,47 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Audit or ingest official PREA updates
+        env:
+          REBUILD_UPSTREAM: ${{ inputs.rebuild_upstream }}
+          PREA_SOURCE_URL: ${{ inputs.prea_source_url }}
+          PREA_PATH: ${{ inputs.prea_path }}
+        run: |
+          if [ -n "$PREA_SOURCE_URL" ]; then
+            python3 scripts/fetch_prea_updates.py \
+              --source-url "$PREA_SOURCE_URL" \
+              --output data/raw/prea_normalized.csv
+          elif [ "$REBUILD_UPSTREAM" = "true" ] && [ -n "$PREA_PATH" ]; then
+            python3 scripts/fetch_prea_updates.py \
+              --input "$PREA_PATH" \
+              --output data/raw/prea_normalized.csv
+          else
+            python3 scripts/fetch_prea_updates.py --check-only --allow-noop
+          fi
+
+      - name: Rebuild dataset or sync manifest HC3 regression baseline
+        env:
+          REBUILD_UPSTREAM: ${{ inputs.rebuild_upstream }}
+          CSFCF_PATH: ${{ inputs.csfcf_path }}
+          PREA_PATH: ${{ inputs.prea_path }}
+          PREA_SOURCE_URL: ${{ inputs.prea_source_url }}
+        run: |
+          if [ "$REBUILD_UPSTREAM" = "true" ]; then
+            EFFECTIVE_PREA=""
+            if [ -n "$PREA_SOURCE_URL" ] || [ -n "$PREA_PATH" ]; then
+              EFFECTIVE_PREA="data/raw/prea_normalized.csv"
+            fi
+            if [ -z "$CSFCF_PATH" ] || [ -z "$EFFECTIVE_PREA" ]; then
+              echo "::error::csfcf_path and either prea_path or prea_source_url are required when rebuild_upstream=true."
+              exit 2
+            fi
+            python3 scripts/rebuild_facilities.py \
+              --csfcf "$CSFCF_PATH" \
+              --prea "$EFFECTIVE_PREA"
+          else
+            python3 scripts/rebuild_facilities.py --manifest-only
+          fi
+
       - name: Run upstream BJS/PREA provenance audit
         run: python3 scripts/check_provenance.py
 
@@ -46,20 +108,23 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Open Pull Request for manifest provenance updates
+      - name: Open Pull Request for data and manifest updates
         id: create-pr
         uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           token: ${{ steps.app-token.outputs.token }}
-          add-paths: data/data_manifest.json
-          commit-message: "chore(data): update BJS/PREA provenance verification metadata"
+          add-paths: |
+            data/data_manifest.json
+            data/facilities.json
+          commit-message: "chore(data): refresh BJS/PREA provenance and HC3 regression baseline"
           branch: "automated/data-refresh"
-          title: "chore(data): scheduled BJS CSFCF & PREA provenance check"
+          title: "chore(data): scheduled BJS CSFCF & PREA provenance and model refresh"
           body: |
-            Automated weekly provenance verification for upstream BJS CSFCF and PREA/SSV catalog links and dataset checksum integrity.
+            Automated provenance verification and deterministic OLS (HC3) baseline sync for `data/data_manifest.json`.
 
-            - `data/facilities.json` is verified read-only (not modified).
-            - Review updated `data/data_manifest.json` metadata before merging.
+            - On scheduled runs, `scripts/fetch_prea_updates.py --check-only` audits official BJS SSV / National PREA Resource Center directories and `data/facilities.json` is verified read-only (unmodified).
+            - On manual `workflow_dispatch` runs with `rebuild_upstream=true`, `scripts/fetch_prea_updates.py` normalizes the supplied PREA source and `scripts/rebuild_facilities.py` deterministically rebuilds `data/facilities.json` and `data/data_manifest.json`.
+            - Review updated provenance metadata and regression baseline before merging.
           delete-branch: true
 
       - name: Emit actionable error annotation on pull request failure
@@ -72,6 +137,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: us-incarceration-map-data-refresh-fallback
-          path: data/data_manifest.json
+          path: |
+            data/data_manifest.json
+            data/facilities.json
           retention-days: 7
           if-no-files-found: warn
