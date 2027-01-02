@@ -914,8 +914,7 @@ def build_manifest(
     }
 
     r2_summary = (
-        f"linear R^2 = {linear_model['r_squared']:.4f}, "
-        f"log-rate R^2 = {log_model['r_squared']:.4f}"
+        f"linear R^2 = {linear_model['r_squared']:.4f}, log-rate R^2 = {log_model['r_squared']:.4f}"
         if linear_model["r_squared"] is not None and log_model["r_squared"] is not None
         else "insufficient verified rows for full 5-covariate fit"
     )
@@ -1056,7 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
     verified_date = (
         args.last_verified
         or existing_manifest.get("last_verified")
-        or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        or datetime.datetime.now(datetime.UTC).date().isoformat()
     )
     updated_manifest = build_manifest(
         existing_manifest,

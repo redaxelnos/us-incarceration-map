@@ -333,7 +333,6 @@ class ColorByMetricSwitcherTest(unittest.TestCase):
         finally:
             context.close()
 
-
     def test_live_ols_parity_controls_and_residual_url_round_trip(self) -> None:
         context, page = self._new_page()
         try:

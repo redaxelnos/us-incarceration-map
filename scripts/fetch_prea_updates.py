@@ -33,8 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ROSTER = ROOT / "data" / "facilities.json"
 DEFAULT_OUTPUT = ROOT / "data" / "raw" / "prea_normalized.csv"
 USER_AGENT = (
-    "us-incarceration-map-prea-ingest/1.0 "
-    "(+https://github.com/redaxelnos/us-incarceration-map)"
+    "us-incarceration-map-prea-ingest/1.0 (+https://github.com/redaxelnos/us-incarceration-map)"
 )
 DEFAULT_TIMEOUT_SECONDS = 20
 DEFAULT_RETRIES = 2
@@ -269,7 +268,9 @@ def fetch_https_bytes(
             )
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    status = resp.status if getattr(resp, "status", None) is not None else resp.getcode()
+                    status = (
+                        resp.status if getattr(resp, "status", None) is not None else resp.getcode()
+                    )
                     if 200 <= status < 300:
                         body = b"" if verb == "HEAD" else resp.read()
                         meta = {
@@ -321,7 +322,11 @@ def parse_raw_table_bytes(data: bytes, *, hint_name: str = "") -> list[dict[str,
         raise ValueError("JSON payload must contain an array of facility PREA objects.")
 
     first_line = stripped.splitlines()[0] if stripped else ""
-    delimiter = "\t" if (lower_hint.endswith(".tsv") or first_line.count("\t") > first_line.count(",")) else ","
+    delimiter = (
+        "\t"
+        if (lower_hint.endswith(".tsv") or first_line.count("\t") > first_line.count(","))
+        else ","
+    )
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     return [dict(row) for row in reader]
 
@@ -444,7 +449,7 @@ def normalize_prea_rows(
             prea_id = str(raw_id).strip()
         else:
             digest = hashlib.sha256(
-                f"{explicit_state}|{jurisdiction}|{norm_name}".encode("utf-8")
+                f"{explicit_state}|{jurisdiction}|{norm_name}".encode()
             ).hexdigest()[:10]
             prea_id = f"PREA-{STATE_NAME_TO_ABBR.get(explicit_state, 'US')}-{digest}"
 
@@ -508,7 +513,7 @@ def run_catalog_audit(
     status_output: Path | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Verify official BJS SSV & National PREA Resource Center catalog endpoints."""
-    checked_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    checked_at = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     results: list[dict[str, Any]] = []
     failures: list[str] = []
 

@@ -188,7 +188,9 @@ class FetchPreaUpdatesTest(unittest.TestCase):
                     }
                 )
 
-            base_manifest = json.loads((ROOT / "data" / "data_manifest.json").read_text(encoding="utf-8"))
+            base_manifest = json.loads(
+                (ROOT / "data" / "data_manifest.json").read_text(encoding="utf-8")
+            )
             out_man.write_text(json.dumps(base_manifest), encoding="utf-8")
 
             rc_rebuild = rebuild_facilities.main(
@@ -242,9 +244,16 @@ class FetchPreaUpdatesTest(unittest.TestCase):
                 )
             return _FakeResponse(req.full_url)
 
-        with mock.patch.object(fetch_prea_updates.urllib.request, "urlopen", side_effect=fake_urlopen):
+        with mock.patch.object(
+            fetch_prea_updates.urllib.request, "urlopen", side_effect=fake_urlopen
+        ):
             rc, report = fetch_prea_updates.run_catalog_audit(
-                urls=(("Test PRC", "https://www.prearesourcecenter.org/audit/list-of-audited-facilities"),),
+                urls=(
+                    (
+                        "Test PRC",
+                        "https://www.prearesourcecenter.org/audit/list-of-audited-facilities",
+                    ),
+                ),
                 retries=0,
             )
         self.assertEqual(rc, 0)

@@ -580,7 +580,6 @@ class UrlStatePersistenceTest(unittest.TestCase):
         finally:
             context.close()
 
-
     def test_regression_controls_url_round_trip_reset_and_invalid_fallback(self) -> None:
         context, page = self._new_page()
         try:
